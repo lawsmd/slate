@@ -12,7 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/lawsmd/slate"
-	"github.com/lawsmd/slate/browser"
+	"github.com/lawsmd/slate/browser/browsertest"
 	"github.com/lawsmd/slate/bubble"
 	"github.com/lawsmd/slate/obsidian"
 )
@@ -132,12 +132,7 @@ func testVault(t *testing.T, notes map[string]string) *obsidian.Vault {
 
 func startApp(t *testing.T, v *obsidian.Vault, file string) *harness {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("starts a browser")
-	}
-	if _, err := browser.Find(); err != nil {
-		t.Skip(err)
-	}
+	browsertest.Need(t)
 	t.Setenv("SLATE_CELL", "")
 	t.Setenv("SLATE_KEYLOG", "")
 	if file != "" {

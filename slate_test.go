@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawsmd/slate/browser"
+	"github.com/lawsmd/slate/browser/browsertest"
 )
 
 // solid returns a frame of the given size in one colour.
@@ -116,12 +116,7 @@ func TestWindowsTerminalTheme(t *testing.T) {
 
 // TestEditor runs the real editor in a headless browser.
 func TestEditor(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts a browser")
-	}
-	if _, err := browser.Find(); err != nil {
-		t.Skip(err)
-	}
+	browserTest(t)
 	ed, err := New(Options{
 		Markdown: "# Title\n",
 		Cols:     40, Rows: 10,
@@ -218,12 +213,7 @@ func TestEditor(t *testing.T) {
 // browserTest skips a test that needs a browser when there is none.
 func browserTest(t *testing.T) {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("starts a browser")
-	}
-	if _, err := browser.Find(); err != nil {
-		t.Skip(err)
-	}
+	browsertest.Need(t)
 }
 
 // awaitEvent returns the next event of type T, or fails after a wait.

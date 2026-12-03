@@ -4,23 +4,24 @@
 package browser
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // Options configures Launch.
 type Options struct {
-	// Path is the browser executable. Empty means look for Edge, then Chrome.
+	// Path is the browser executable. Empty means the one Find returns.
 	Path string
 	// GPU leaves GPU compositing on. Software compositing is the default
 	// because a screenshot of a GPU frame needs a read-back from the card.
 	GPU bool
-	// Args are extra command-line switches.
+	// Args are extra command-line switches. Those in the environment
+	// variable ArgsEnv follow them.
 	Args []string
 }
 
@@ -31,30 +32,6 @@ type Browser struct {
 
 	cmd *exec.Cmd
 	dir string
-}
-
-// Find returns the path of an installed Edge or Chrome.
-func Find() (string, error) {
-	var candidates []string
-	for _, root := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LocalAppData")} {
-		if root == "" {
-			continue
-		}
-		candidates = append(candidates,
-			filepath.Join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
-			filepath.Join(root, "Google", "Chrome", "Application", "chrome.exe"))
-	}
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			return p, nil
-		}
-	}
-	for _, name := range []string{"msedge", "microsoft-edge", "google-chrome", "chromium", "chromium-browser"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p, nil
-		}
-	}
-	return "", errors.New("no Edge or Chrome found; pass the path explicitly")
 }
 
 // Launch starts a headless browser with a fresh profile directory.
@@ -82,9 +59,10 @@ func Launch(opts Options) (*Browser, error) {
 		"--disable-extensions",
 		"--disable-background-networking",
 		"--disable-sync",
-		// msWindowTabManagerPublic is Edge asking Explorer to list each tab
-		// in the Alt-Tab switcher. Explorer keeps the entry after a headless
-		// Edge exits, and the user can neither switch to it nor close it.
+		// msWindowTabManagerPublic is Edge on Windows asking Explorer to
+		// list each tab in the Alt-Tab switcher. Explorer keeps the entry
+		// after a headless Edge exits, and the user can neither switch to it
+		// nor close it. Another Chromium ignores the names it does not know.
 		"--disable-features=Translate,msEdgeSidebarV2,msWindowTabManagerPublic",
 		"--hide-scrollbars",
 		"--mute-audio",
@@ -94,6 +72,7 @@ func Launch(opts Options) (*Browser, error) {
 		args = append(args, "--disable-gpu")
 	}
 	args = append(args, opts.Args...)
+	args = append(args, strings.Fields(os.Getenv(ArgsEnv))...)
 
 	// toBrowser carries our commands, fromBrowser the answers and events.
 	toBrowserR, toBrowserW, err := os.Pipe()
@@ -127,6 +106,10 @@ func Launch(opts Options) (*Browser, error) {
 	if err := b.Conn.Call("", "Browser.getVersion", nil, &v); err != nil {
 		b.Close()
 		return nil, fmt.Errorf("browser did not answer on the debugging pipe: %w", err)
+	}
+	if err := checkVersion(path, v.Product); err != nil {
+		b.Close()
+		return nil, err
 	}
 	return b, nil
 }

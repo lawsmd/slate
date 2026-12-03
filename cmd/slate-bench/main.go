@@ -1,5 +1,5 @@
 // Command slate-bench measures the delay between a keystroke and the redrawn
-// Sixel frame: headless Edge, one editable page, a fixed rectangle.
+// Sixel frame: a headless browser, one editable page, a fixed rectangle.
 //
 // Run in Windows Terminal, it draws the frames and waits for the terminal to
 // acknowledge each one. Run with output redirected, it times capture, decode
@@ -41,7 +41,7 @@ var (
 	flagMode   = flag.String("mode", "", "one of shot-full, shot-dirty, cast-full, cast-dirty; empty runs all four (shot-dirty with -manual)")
 	flagManual = flag.Bool("manual", false, "type by hand; ctrl+c quits")
 	flagGPU    = flag.Bool("gpu", false, "leave GPU compositing on")
-	flagEdge   = flag.String("edge", "", "browser executable; empty looks for Edge, then Chrome")
+	flagEdge   = flag.String("edge", "", "browser executable; empty means SLATE_BROWSER or an installed Chromium browser")
 	flagOut    = flag.String("out", "", "also write the results to this file as JSON")
 	flagCell   = flag.String("cell", "10x20", "cell size in pixels, used when the terminal does not report one")
 )

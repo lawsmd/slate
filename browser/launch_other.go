@@ -15,7 +15,9 @@ func startWithPipes(cmd *exec.Cmd, childRead, childWrite *os.File) error {
 	return cmd.Start()
 }
 
-// alive reports whether a process with this ID is running.
+// alive reports whether a process with this ID is running. EPERM is the
+// answer for a process of another user, which runs all the same.
 func alive(pid int) bool {
-	return syscall.Kill(pid, 0) == nil
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
 }

@@ -8,19 +8,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/lawsmd/slate"
-	"github.com/lawsmd/slate/browser"
+	"github.com/lawsmd/slate/browser/browsertest"
 )
 
 // TestShowChangesTheEditor runs one block with two editors, as a host with
 // tabs does: Show puts the other one on screen, keys go to the one shown,
 // and each keeps its own text.
 func TestShowChangesTheEditor(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts a browser")
-	}
-	if _, err := browser.Find(); err != nil {
-		t.Skip(err)
-	}
+	browsertest.Need(t)
 	t.Setenv("SLATE_CELL", "")
 	rec := &recorder{}
 	m, err := Open(Config{Options: slate.Options{Markdown: "first"}, Painter: rec, Private: true})
