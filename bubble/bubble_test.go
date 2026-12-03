@@ -276,7 +276,7 @@ func TestCellSizeComesFromWhereTheImageIsDrawn(t *testing.T) {
 	if detached.asksTerminal() {
 		t.Error("a detached painter takes the answer of the host's terminal")
 	}
-	if msg := detached.cellSize()(); msg != (cellMsg{10, 20}) {
+	if msg := detached.cellSize()(); msg != detached.own(cellMsg{10, 20}) {
 		t.Errorf("a detached painter reported %v", msg)
 	}
 
@@ -285,7 +285,7 @@ func TestCellSizeComesFromWhereTheImageIsDrawn(t *testing.T) {
 		if m.asksTerminal() {
 			t.Error("SLATE_CELL is set and the terminal is still asked")
 		}
-		if msg := m.cellSize()(); msg != (cellMsg{9, 18}) {
+		if msg := m.cellSize()(); msg != m.own(cellMsg{9, 18}) {
 			t.Errorf("with SLATE_CELL=9x18: %v", msg)
 		}
 	}

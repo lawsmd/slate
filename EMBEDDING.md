@@ -101,7 +101,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
   erases the image there.
 - `Update(msg)` must receive every message the host does not consume. That includes
   messages the host does not know: the block's own messages arrive through the host's
-  `Update`. A host that drops unknown messages shows a frozen or empty block.
+  `Update`. A host that drops unknown messages shows a frozen or empty block. A block
+  ignores the messages of another block, and of one that was closed.
+- `Background()` returns the colour behind the text, once it is known. A host that draws
+  the block's cells in it shows no other colour there before the image is written.
 - The host's `tea.View` should set `MouseMode: tea.MouseModeCellMotion` for clicks and
   drags in the block, and `ReportFocus: true`.
 
@@ -242,7 +245,8 @@ person or a model can pick it by. `Config.Private: true` keeps one block out of 
 ## Several blocks
 
 Each `bubble.Open` makes an independent editor, and all editors of a process share one
-browser. One block on screen at a time is tested, including inside Herdr. Two blocks
+browser. Pass every unconsumed message to each block: a block acts on its own messages
+only. One block on screen at a time is tested, including inside Herdr. Two blocks
 visible at once inside Herdr are not tested: each would start its own helper process
 writing to the same console. Close a block before opening the next, or keep one block
 and give it several editors.

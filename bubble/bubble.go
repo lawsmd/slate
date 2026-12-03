@@ -58,6 +58,18 @@ type (
 	settleMsg int
 )
 
+// ownMsg is a message of one model. A host with several blocks, or with one
+// block after another, passes every message to each of them, and a block
+// acts only on its own: a wait that another block began, or one a closed
+// block left behind, would otherwise start a second wait in this one.
+type ownMsg struct {
+	m   *Model
+	msg tea.Msg
+}
+
+// own marks a message as this model's.
+func (m *Model) own(msg tea.Msg) tea.Msg { return ownMsg{m: m, msg: msg} }
+
 // Model is the editor block. Create it with New and use it by pointer.
 type Model struct {
 	ed         *slate.Editor
@@ -253,10 +265,10 @@ type cellMsg struct{ w, h int }
 func (m *Model) cellSize() tea.Cmd {
 	return func() tea.Msg {
 		if w, h, ok := slate.EnvCellSize(); ok {
-			return cellMsg{w, h}
+			return m.own(cellMsg{w, h})
 		}
 		if w, h, ok := m.paint.CellSize(); ok {
-			return cellMsg{w, h}
+			return m.own(cellMsg{w, h})
 		}
 		return nil
 	}
@@ -282,7 +294,7 @@ func (m *Model) waitOuter() tea.Cmd {
 	return func() tea.Msg {
 		select {
 		case <-m.paint.Changes():
-			return outerMsg{}
+			return m.own(outerMsg{})
 		case <-m.done:
 			return nil
 		}
@@ -293,7 +305,7 @@ func (m *Model) waitWiped() tea.Cmd {
 	return func() tea.Msg {
 		select {
 		case <-m.paint.Wiped():
-			return wipedMsg{}
+			return m.own(wipedMsg{})
 		case <-m.done:
 			return nil
 		}
@@ -322,7 +334,7 @@ func (m *Model) moved() tea.Cmd {
 		m.paint.Leave()
 		old := *m.painted
 		m.painted = nil
-		return tea.Tick(eraseDelay, func(time.Time) tea.Msg { return eraseMsg(old) })
+		return tea.Tick(eraseDelay, func(time.Time) tea.Msg { return m.own(eraseMsg(old)) })
 	}
 	if visible {
 		return m.Redraw()
@@ -335,7 +347,7 @@ func (m *Model) wait() tea.Cmd {
 	return func() tea.Msg {
 		select {
 		case <-ed.Updates():
-			return updateMsg(n)
+			return m.own(updateMsg(n))
 		case <-m.done:
 			return nil
 		}
@@ -434,7 +446,7 @@ func (m *Model) SetRect(x, y, w, h int) tea.Cmd {
 func (m *Model) Redraw() tea.Cmd {
 	m.redraws++
 	n := m.redraws
-	return tea.Tick(redrawDelay, func(time.Time) tea.Msg { return redrawMsg(n) })
+	return tea.Tick(redrawDelay, func(time.Time) tea.Msg { return m.own(redrawMsg(n)) })
 }
 
 // Cover tells the model that the host shows something over the block, such
@@ -463,7 +475,7 @@ func (m *Model) Cover(on bool) tea.Cmd {
 	if !m.paint.Detached() {
 		return tea.ClearScreen
 	}
-	return tea.Tick(eraseDelay, func(time.Time) tea.Msg { return eraseMsg(old) })
+	return tea.Tick(eraseDelay, func(time.Time) tea.Msg { return m.own(eraseMsg(old)) })
 }
 
 // Contains reports whether window cell (x, y) is inside the block.
@@ -492,8 +504,16 @@ func (m *Model) View() string {
 }
 
 // Update handles keys, mouse events, pastes and the model's own messages.
-// Pass it every message the host does not consume itself.
+// Pass it every message the host does not consume itself. A message of
+// another block is ignored, so a host with several blocks passes each of
+// them every message.
 func (m *Model) Update(msg tea.Msg) tea.Cmd {
+	if own, ok := msg.(ownMsg); ok {
+		if own.m != m {
+			return nil
+		}
+		msg = own.msg
+	}
 	if cmd, ok := m.terminalTheme(msg); ok {
 		return cmd
 	}
@@ -514,7 +534,7 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if m.paint.Detached() && !m.ed.Blinked() {
 			m.partials++
 			n := m.partials
-			cmds = append(cmds, tea.Tick(settleDelay, func(time.Time) tea.Msg { return settleMsg(n) }))
+			cmds = append(cmds, tea.Tick(settleDelay, func(time.Time) tea.Msg { return m.own(settleMsg(n)) }))
 		}
 		return tea.Batch(cmds...)
 	case settleMsg:
@@ -550,7 +570,7 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if !m.paint.Detached() {
 			return nil
 		}
-		again := func(time.Time) tea.Msg { return againMsg{} }
+		again := func(time.Time) tea.Msg { return m.own(againMsg{}) }
 		return tea.Batch(tea.Tick(200*time.Millisecond, again), tea.Tick(time.Second, again))
 	case againMsg:
 		if m.painted != nil {

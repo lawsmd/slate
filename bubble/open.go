@@ -110,15 +110,38 @@ func (m *Model) Editor() *slate.Editor { return m.ed }
 type themeMsg slate.Theme
 
 // themeEvery is how often a block in a mute host reads the settings again.
-const themeEvery = 2 * time.Second
+var themeEvery = 2 * time.Second
 
 // watchTheme reads the settings of the model's terminal again after a while.
+// A closed model reads nothing more.
 func (m *Model) watchTheme() tea.Cmd {
 	read := m.term.Theme
 	return tea.Tick(themeEvery, func(time.Time) tea.Msg {
+		select {
+		case <-m.done:
+			return nil
+		default:
+		}
 		t, _ := read()
-		return themeMsg(t)
+		return m.own(themeMsg(t))
 	})
+}
+
+// Background returns the colour behind the editor's text, as "#rrggbb": the
+// one the host set in Options.Theme, or else the terminal's, as the
+// terminal reported it or as its settings give it. It is empty until the
+// colour is known, and for a model that New made.
+//
+// A host draws the cells of the block in this colour. The place of the
+// block then has the editor's colour before the image is written, and
+// after it is removed.
+func (m *Model) Background() string {
+	for _, t := range []slate.Theme{m.custom, m.reported, m.terminal} {
+		if t.Background != "" {
+			return t.Background
+		}
+	}
+	return ""
 }
 
 // setTheme applies colours from the terminal. The host's own stay on top.
