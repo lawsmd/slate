@@ -17,6 +17,7 @@ import { applyEdit, editMarks, origin, written, writtenText, type Edit } from ".
 import { notifyHost, resolveHost } from "./host";
 import { openLanguagePicker } from "./langpicker";
 import { liveField } from "./live";
+import { forget } from "./measure";
 import { mentionSource } from "./mentions";
 
 const highlight = HighlightStyle.define([
@@ -255,16 +256,20 @@ const api = {
       current = target(settings.target);
       effects.push(languageCompartment.reconfigure(language(current)));
     }
+    let font = false;
+    for (const [name, value] of Object.entries(settings.theme ?? {})) {
+      document.documentElement.style.setProperty("--sl-" + name, value);
+      if (name === "font" || name === "size") font = true;
+    }
+    // live.ts indents by measured widths, and draws again with the new font's.
+    if (font) forget();
     if (settings.render) hostRender = settings.render;
-    if (settings.render || effects.length) {
+    if (settings.render || effects.length || font) {
       // The host's choices win over the target's, which win over the defaults.
       const render = { ...defaultRender, ...current.render, ...hostRender };
       effects.push(renderCompartment.reconfigure(renderConfig.of(render)));
     }
     if (effects.length) view.dispatch({ effects });
-    for (const [name, value] of Object.entries(settings.theme ?? {})) {
-      document.documentElement.style.setProperty("--sl-" + name, value);
-    }
     if (settings.steady !== undefined) setSteady(settings.steady);
     view.requestMeasure();
   },

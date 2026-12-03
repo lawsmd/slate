@@ -489,6 +489,65 @@ func TestTargets(t *testing.T) {
 	}
 }
 
+// A list item that wraps continues under its own text, whatever precedes
+// the text: an indent of spaces or tabs, a bullet, a number, a task box, a
+// quote mark, or the marker as typed where the cursor is.
+func TestListItemsWrapUnderTheirText(t *testing.T) {
+	browserTest(t)
+	words := strings.Repeat("lorem ipsum dolor sit amet ", 4)
+	doc := "- " + words + "\n" +
+		"- " + words + "\n" +
+		"  - " + words + "\n" +
+		"\t- " + words + "\n" +
+		"\t\t- " + words + "\n" +
+		"  second line " + words + "\n\n" +
+		"1. " + words + "\n" +
+		"10. " + words + "\n\n" +
+		"- [ ] " + words + "\n\n" +
+		"> - " + words + "\n"
+	ed, err := New(Options{Markdown: doc, Cols: 40, Rows: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ed.Close()
+	// For each hanging line, the left edge of the first letter of each row.
+	rows, err := get[[][]float64](context.Background(), ed, `(() => [...document.querySelectorAll(".cm-line.sl-hang")].map((line) => {
+		const lefts = new Map();
+		const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+		for (let n; (n = texts.nextNode()); ) {
+			for (let i = 0; i < n.data.length; i++) {
+				if (!/[a-z]/.test(n.data[i])) continue;
+				const r = document.createRange();
+				r.setStart(n, i);
+				r.setEnd(n, i + 1);
+				const box = r.getBoundingClientRect();
+				const top = Math.round(box.top);
+				lefts.set(top, Math.min(lefts.get(top) ?? Infinity, box.left));
+			}
+		}
+		return [...lefts.values()];
+	}))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 10 {
+		t.Fatalf("%d hanging lines, want 10: %v", len(rows), rows)
+	}
+	for i, lefts := range rows {
+		if len(lefts) < 2 {
+			t.Fatalf("line %d did not wrap: %v", i, lefts)
+		}
+		for _, left := range lefts[1:] {
+			if d := left - lefts[0]; d < -0.75 || d > 0.75 {
+				t.Errorf("line %d: a row starts at %.2f px, the text at %.2f", i, left, lefts[0])
+			}
+		}
+	}
+	if !t.Failed() && rows[4][0]-rows[0][0] < 30 {
+		t.Errorf("two tabs indent an item by %.2f px", rows[4][0]-rows[0][0])
+	}
+}
+
 func TestDrawTellsABlinkFromNewContent(t *testing.T) {
 	e := &Editor{col: 1, row: 1, cols: 4, rows: 3, cellW: 2, cellH: 6}
 	frame := func(c byte, blinked, touched bool) {

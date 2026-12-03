@@ -1,11 +1,12 @@
 // Live preview: decorations that draw Markdown constructs in place.
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { EditorState, Range, StateField } from "@codemirror/state";
+import { EditorState, type Line, Range, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { calloutPanels, calloutPattern, mentionScheme } from "./syntax";
 import { focusField, renderCompartment, renderConfig } from "./config";
+import { measure } from "./measure";
 import {
   BulletWidget,
   CalloutWidget,
@@ -19,6 +20,22 @@ import {
 const hidden = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const rule = Decoration.replace({ widget: new RuleWidget() });
+const tab = Decoration.mark({ class: "sl-tab" });
+const hangWidgets = { bullet: new BulletWidget(), check: new CheckboxWidget(false) };
+
+/** Puts text in a measuring line as a hanging line shows it: each tab in a box of its own. */
+function fillText(el: HTMLElement, s: string): void {
+  for (const part of s.split(/(\t)/)) {
+    if (part !== "\t") {
+      el.append(part);
+      continue;
+    }
+    const box = document.createElement("span");
+    box.className = "sl-tab";
+    box.textContent = part;
+    el.append(box);
+  }
+}
 
 function build(state: EditorState): DecorationSet {
   const cfg = state.facet(renderConfig);
@@ -48,6 +65,28 @@ function build(state: EditorState): DecorationSet {
     if (cfg.emphasis === "raw") return;
     mark(node.from, node.to, cls);
     if (!touches(node.from, node.to)) hideMarks(node, markName);
+  };
+
+  // Hanging indents. A line of a list item, which starts with a marker or an indent,
+  // wraps under its own text: the line is padded by the width of what it
+  // shows before the text, and its first row is pulled back by as much.
+  const hangs = new Map<number, { em: number; to: number }>();
+  /** The spaces and tabs at `pos`. */
+  const blanks = (pos: number) => /^[ \t]*/.exec(doc.sliceString(pos, doc.lineAt(pos).to))![0];
+  /** What a line shows of its text before `to`. A quote mark is hidden unless the cursor is on the line. */
+  const lead = (l: Line, to: number) => {
+    const s = doc.sliceString(l.from, to);
+    return cfg.quote === "raw" || touches(l.from, l.to) ? s : s.replace(/> ?/g, "");
+  };
+  /** Hangs line `l`, whose text starts at `to` after `before`, a widget and `after`. */
+  const hang = (l: Line, to: number, before: string, widget: "" | keyof typeof hangWidgets = "", after = "") => {
+    if (!before && !widget && !after) return;
+    const em = measure(`${widget}\n${before}\n${after}`, (el) => {
+      fillText(el, before);
+      if (widget) el.append(hangWidgets[widget].toDOM(undefined as never));
+      fillText(el, after);
+    });
+    if (em > (hangs.get(l.from)?.em ?? 0)) hangs.set(l.from, { em, to });
   };
 
   tree.iterate({
@@ -131,21 +170,45 @@ function build(state: EditorState): DecorationSet {
           if (!m) return;
           const task = node.getChild("Task");
           const marker = task?.getChild("TaskMarker");
+          const first = doc.lineAt(m.from);
+          const before = lead(first, m.from);
+          const end = marker && task ? marker.to : m.to;
+          const after = blanks(end);
+          const typed = () => hang(first, end + after.length, before + doc.sliceString(m.from, end) + after);
           if (task && marker) {
             const checked = /x/i.test(text(marker));
             if (touches(m.from, marker.to)) {
               mark(m.from, marker.to, "sl-dim");
+              typed();
             } else {
               hide(m.from, marker.from);
               out.push(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(marker.from, marker.to));
+              hang(first, end + after.length, before, "check", after);
             }
             if (checked) mark(Math.min(marker.to + 1, task.to), task.to, "sl-task-done");
           } else if (node.parent?.name === "OrderedList") {
             mark(m.from, m.to, "sl-list-num");
+            typed();
           } else if (touches(m.from, m.to)) {
             mark(m.from, m.to, "sl-dim");
+            typed();
           } else {
             out.push(bullet.range(m.from, m.to));
+            hang(first, end + after.length, before, "bullet", after);
+          }
+          return;
+        }
+        case "Paragraph":
+        case "Task": {
+          // The later lines of a list item's text hang by their own indent.
+          if (cfg.list === "raw" || node.parent?.name !== "ListItem") return;
+          const item = doc.lineAt(node.parent.from).number;
+          const last = doc.lineAt(node.to).number;
+          for (let n = doc.lineAt(node.from).number; n <= last; n++) {
+            if (n === item) continue;
+            const l = doc.line(n);
+            const to = l.from + /^[ \t>]*/.exec(l.text)![0].length;
+            hang(l, to, lead(l, to));
           }
           return;
         }
@@ -259,6 +322,13 @@ function build(state: EditorState): DecorationSet {
     },
   });
 
+  for (const [from, { em, to }] of hangs) {
+    out.push(Decoration.line({ class: "sl-hang", attributes: { style: `--sl-hang:${em.toFixed(3)}em` } }).range(from));
+    // A tab's width depends on where it starts, and the first row starts left of the tab stops.
+    for (let pos = from; pos < to; pos++) {
+      if (doc.sliceString(pos, pos + 1) === "\t") out.push(tab.range(pos, pos + 1));
+    }
+  }
   return Decoration.set(out, true);
 }
 

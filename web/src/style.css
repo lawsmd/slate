@@ -112,6 +112,19 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--sl-bg)
 #root .sl-lang { padding: 0 7px; border: 1px solid var(--sl-border); border-radius: 4px;
   color: var(--sl-dim); font-size: 0.9em; cursor: pointer; }
 
+/* A line of a list item wraps under its own text, past the marker. live.ts sets
+   --sl-hang to the width of what the line shows before the text. A tab there is a box of
+   its own, as wide as four spaces wherever it starts. */
+#root .cm-line.sl-hang:not(.sl-code) { padding-left: calc(14px + var(--sl-hang));
+  text-indent: calc(0px - var(--sl-hang)); }
+#root .cm-line.sl-quote.sl-hang:not(.sl-code), #root .cm-line.sl-callout.sl-hang:not(.sl-code) {
+  padding-left: calc(12px + var(--sl-hang)); }
+#root .cm-line.sl-hang > * { text-indent: 0; }
+#root .sl-tab { display: inline-block; white-space: pre; tab-size: 4; text-indent: 0; }
+/* See measure.ts. */
+#root .sl-measure { position: absolute; top: 0; left: 0; visibility: hidden; white-space: pre;
+  font-family: var(--sl-font); font-size: var(--sl-size); }
+
 #root .cm-line.sl-table-raw { font-family: var(--sl-mono); font-size: 0.88em; }
 #root .sl-table-wrap { padding: 4px 14px; }
 #root .sl-table { border-collapse: collapse; }
