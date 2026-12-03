@@ -2,3 +2,8 @@ bin/
 node_modules/
 *.exe
 herdr.log
+
+# Commands built at the root on macOS and Linux, where they have no extension.
+/slate
+/slate-bench
+/slate-probe

@@ -23,9 +23,11 @@ slate never saves or sends a document.
 
 - Go, Bubble Tea v2, and `go get github.com/lawsmd/slate`. The editor page is embedded in
   the module. No Node.js is needed to use slate.
-- Microsoft Edge or Chrome on the machine. slate starts it headless.
-- A terminal that shows Sixel images: Windows Terminal 1.22 or later. Inside Herdr slate
-  draws around Herdr, and `bubble.Open` sets that up.
+- A Chromium browser on the machine: Edge, Chrome, Chromium or Brave, version 120 or
+  later. slate starts it headless. `SLATE_BROWSER` names one that slate does not find.
+- A terminal that shows Sixel images: Windows Terminal 1.22 or later. Inside Herdr on
+  Windows slate draws around Herdr, and `bubble.Open` sets that up.
+- slate is tested on Windows. `PORTING.md` covers macOS and Linux.
 
 ## Opening a block
 
@@ -46,9 +48,11 @@ defer block.Close()     // closes the editor too
 ed := block.Editor()
 ```
 
-`bubble.Open` detects Herdr, takes the terminal's colours and code font, and returns an
-error under tmux or Zellij, which drop the image. A host needs `slate.New`, `bubble.New`
-and `Through` only to do one of those differently. To draw in a multiplexer slate has no
+`bubble.Open` detects Herdr, tmux and Zellij, and takes the terminal's colours and code
+font. The block asks the terminal, or the multiplexer's pane, whether it shows Sixel.
+Where it does not, the block shows a notice in its cells, takes no keys, and
+`block.Notice()` returns the text; `SLATE_FORCE=1` draws all the same. A host needs
+`slate.New`, `bubble.New` and `Through` only to do one of those differently. To draw in a multiplexer slate has no
 painter for, write a `bubble.Painter` and add it with `bubble.Register` before the first
 `Open`, or set `Config.Painter`. `README.md` shows how under "Other multiplexers".
 
@@ -298,8 +302,11 @@ cmd := pic.Show(whole, view)         // where it is, and where it may be drawn
 
 ## Troubleshooting
 
-- The box is empty: the terminal does not show Sixel, or the host draws over the cells,
-  or messages do not reach `block.Update`.
+- The box holds a notice about Sixel: the terminal, or the multiplexer's pane, reported
+  that it shows no Sixel images.
+- The box is empty: the terminal shows no Sixel and did not say so, or the host draws
+  over the cells, or messages do not reach `block.Update`.
+- No browser is found: set `SLATE_BROWSER` to the path of a Chromium browser.
 - A key does nothing: run `slate` with `SLATE_KEYLOG=keys.log` and read what the
   terminal reported for that key. Terminal settings can remap keys before slate sees them.
 - Inside Herdr, set `SLATE_HERDR_LOG=herdr.log` to see where the image is drawn and when

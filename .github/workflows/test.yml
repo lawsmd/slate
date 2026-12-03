@@ -1,0 +1,74 @@
+# Builds slate and runs its tests on Windows, Linux and macOS.
+#
+# The runners come with Chrome, so the tests that start a browser run too.
+# Standard runners cost nothing for a public repository. For a private one
+# macOS minutes count ten times: take macos-latest out of the matrix then.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: go (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ported says the tests are known to pass on the system. Where it
+          # is false the test step reports its failures and the run still
+          # passes: they are the work PORTING.md lists. Set it to true when
+          # the system's tests pass.
+          - os: windows-latest
+            ported: true
+          - os: ubuntu-latest
+            ported: false
+          - os: macos-latest
+            ported: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        continue-on-error: ${{ !matrix.ported }}
+        env:
+          # A browser that is not found fails the tests in place of
+          # skipping them.
+          SLATE_REQUIRE_BROWSER: "1"
+          # Chrome's sandbox needs rights a Linux runner may not give.
+          SLATE_BROWSER_ARGS: ${{ runner.os == 'Linux' && '--no-sandbox' || '' }}
+        run: go test ./...
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+      - name: The committed page is the built one
+        run: git diff --exit-code dist/index.html

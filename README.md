@@ -11,11 +11,24 @@ look like a terminal. Outside it, the host application draws its usual cells.
 
 ## How it works
 
-1. A headless Chromium (Edge on Windows 11, driven over the DevTools protocol) runs a web
-   editor.
+1. A headless Chromium browser (Edge, Chrome, Chromium or Brave, driven over the DevTools
+   protocol) runs a web editor.
 2. The host forwards the keystrokes and mouse clicks that fall in the rectangle to that page.
 3. After each change, slate captures the page's frame, encodes it as Sixel and writes it
    into the rectangle.
+
+## Platforms
+
+slate is developed and tested on Windows 11 in Windows Terminal 1.22 or later, alone and
+inside Herdr. It builds for macOS and Linux and has not been run there. `PORTING.md` says
+what is ready for those systems and what is left.
+
+- The browser is the one `SLATE_BROWSER` names (a path, or a command on `PATH`), or else
+  an installed Edge, Chrome, Chromium or Brave of version 120 or later.
+  `SLATE_BROWSER_ARGS` adds switches to its command line.
+- The terminal has to show Sixel images. A block asks the terminal, or the multiplexer's
+  pane, whether it does. Where the answer is no, the block shows a notice in place of the
+  editor and takes no keys. `SLATE_FORCE=1` draws all the same.
 
 ## Uses
 
@@ -268,17 +281,26 @@ through Bubble Tea, and `bubble.Herdr` is the painter for a Herdr pane.
 ### Other multiplexers
 
 `bubble.Open` looks through a list of hosts (`bubble.Host`) for the one the program runs
-in. slate's list holds tmux and Zellij, which it refuses, and Herdr. A program that runs in
-another multiplexer writes a painter for it and adds a host before the first `Open`:
+in. slate's list holds Herdr, tmux and Zellij. In tmux and Zellij the image is written to
+the pane like any other output, and the block asks the pane whether it shows Sixel: tmux
+does when it was built with Sixel support and the terminal behind it shows Sixel. A
+program that runs in another multiplexer writes a painter for it and adds a host before
+the first `Open`:
 
 ```go
 bubble.Register(bubble.Host{
     Name:   "mymux",
     Detect: func() bool { return os.Getenv("MYMUX") != "" },
     Open:   func() (bubble.Painter, error) { return newMymuxPainter() },
+    Pane:   func() string { return os.Getenv("MYMUX_PANE") }, // shown by `slate ls`
     Mute:   true, // the pane answers no colour query
 })
 ```
+
+A host whose `Open` returns an error that wraps `bubble.ErrNoImage` is refused, unless
+`SLATE_FORCE=1` is set. A painter that knows the image format of the screen it writes to
+says so with a method `Format() func() graphics.Format`, and the block then asks the
+terminal nothing.
 
 A registered host is tried before slate's own. `bubble.Config.Painter` skips the search and
 uses the painter it names. The model calls the painter's `Leave` before the host moves or
@@ -306,8 +328,10 @@ The helper is the host's own executable, started again with `SLATE_HERDR_HELPER`
 `herdr` package's `init` handles that, so the host needs no code for it.
 
 A Herdr pane answers no colour query, so `bubble.Open` reads the colour scheme and font
-from Windows Terminal's `settings.json` with `slate.WindowsTerminalTheme()`, and reads it
-again every two seconds to follow a change of scheme. The scheme's blue, green, red and
+from the settings of the terminal behind it, and reads them again every two seconds to
+follow a change of scheme. The terminals slate can read are `bubble.Terminal` entries,
+and a program adds one with `bubble.RegisterTerminal`. The one entry so far is Windows
+Terminal, read from its `settings.json` with `slate.WindowsTerminalTheme()`. The scheme's blue, green, red and
 the rest colour links, code syntax and callouts. Only schemes defined in `settings.json`
 can be read: with one of Windows Terminal's built-in schemes slate keeps its defaults.
 
@@ -435,7 +459,7 @@ own key for that.
 
 A host tells clients what a document is with `block.Describe("comment on PROJ-123",
 map[string]string{"ticket": "PROJ-123"})`. `slate ls` shows the title, the fields, the
-target, the host program and its Herdr pane.
+target, the host program, and the multiplexer and pane it runs in.
 
 Each host listens on a Unix socket in `%LOCALAPPDATA%\slate\run` (the user's cache
 directory on other systems) and writes a JSON file beside it that lists its editors. Each
@@ -487,16 +511,20 @@ attachments (`web/src/targets/jira-import.ts`).
 | `slate.go`, `draw.go`, `input.go`, `theme.go` | the `Editor` |
 | `pool.go` | the browser that a process's editors share |
 | `wt.go` | colours and font from Windows Terminal's settings |
-| `browser/` | finds and starts Edge, DevTools protocol over a pipe |
+| `browser/` | finds and starts a Chromium browser, DevTools protocol over a pipe |
+| `browser/browsertest/` | the check that tests which start a browser share |
+| `graphics/` | the image formats a block can draw in; Sixel is the one there is |
 | `sixel/` | colour quantiser and Sixel encoder |
-| `bubble/` | Bubble Tea v2 adapter: `Open`, the block, its painters, `Show` for several editors in one block, and `OpenPicture` for a still picture |
+| `bubble/` | Bubble Tea v2 adapter: `Open`, the block, its painters, the hosts and terminals it knows, `Show` for several editors in one block, and `OpenPicture` for a still picture |
 | `examples/embed/` | a small host with a comment box in a panel |
 | `EMBEDDING.md` | how to put a block in another program |
 | `link/` | reading and editing open editors from another program |
 | `obsidian/` | an Obsidian vault on disk: finding it, resolving a link, searching notes, scaling a picture, rewriting links after a rename |
 | `obsidian/tui/` | the vault's app: notes in tabs, started by `slate FILE` for a note in a vault |
 | `internal/textfile/` | reading, saving and renaming a text file with its line endings kept |
-| `herdr/` | draws from inside a Herdr pane (Windows) |
+| `herdr/` | draws from inside a Herdr pane; the helper that writes around Herdr is for Windows |
+| `PORTING.md` | what is ready for macOS and Linux, and what is left |
+| `.github/workflows/test.yml` | the tests on Windows, Linux and macOS runners |
 | `term/` | raw terminal access, used by the bench |
 | `web/` | the editor page: CodeMirror 6, live preview |
 | `web/src/targets/` | one file per downstream format |
@@ -511,9 +539,11 @@ and rebuild. Tests: `go test ./...` and `npm test` in `web/`.
 ## Known costs
 
 - Every layer between the application and the screen must pass Sixel through. Windows
-  Terminal panes do. tmux does only when built with Sixel support, and `slate`
-  refuses to start under tmux or Zellij unless `SLATE_FORCE=1` is set. Herdr does not pass
-  Sixel either, and slate writes around it (see "Herdr").
+  Terminal panes do. tmux does only when built with Sixel support. A block asks its pane
+  and shows a notice where the answer is no. Herdr does not pass Sixel, and on Windows
+  slate writes around it (see "Herdr").
+- Sixel is the one image format. Ghostty and kitty show Kitty graphics and no Sixel, and
+  need a second `graphics.Format` (see `PORTING.md`).
 - Text in the block is an image. Terminal selection, copy and search do not see it, so
   slate needs its own copy and paste.
 - The browser cannot read the terminal's font or colours. They are configured or queried.
