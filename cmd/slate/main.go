@@ -11,6 +11,11 @@ const usage = `usage:
   slate FILE                   edit a Markdown (.md) or text (.txt) file, or
                                start one that does not exist yet; ctrl+s
                                saves, ctrl+q quits, f1 lists the keys
+                               A note in an Obsidian vault opens with tabs,
+                               and its links open the notes they name;
+                               SLATE_VAULT=0 opens it alone
+  slate FOLDER                 open an Obsidian vault, starting with a
+                               search for the note to open
   slate comment [-o out.json]  write a comment; ctrl+s prints it as ADF
   slate shot [flags] file.md   render a file to a PNG, without a terminal
 
@@ -28,21 +33,24 @@ for the editors open in any program on this machine:
                                file, or from standard input for -; -if-rev
                                refuses the edit if the document has changed
   slate watch [ID]             print a line for each change until the editor closes
+  slate guide                  how a program writes in an open editor
 
 ID may be left out while one editor is open. An edit shows in the editor at
 once, highlighted, and one undo removes it. No command saves or sends.`
 
 // route names what the arguments ask for and returns the arguments that are
-// left for it: one of the commands, "open" for a file to edit, "help", or ""
-// when there is nothing to go on. A file cannot be taken for a command: no
-// command's name ends in an extension that open accepts.
+// left for it: one of the commands, "open" for a file to edit, "help",
+// "guide", or "" when there is nothing to go on. A file cannot be taken for a
+// command: no command's name ends in an extension that open accepts.
 func route(args []string) (command string, rest []string) {
 	if len(args) == 0 {
 		return "", nil
 	}
 	switch first := args[0]; first {
-	case "-h", "-help", "--help":
+	case "-h", "-help", "--help", "help":
 		return "help", nil
+	case "guide":
+		return "guide", nil
 	case "comment", "shot", "ls", "read", "edit", "watch":
 		return first, args[1:]
 	}
@@ -69,6 +77,8 @@ func main() {
 		err = watch(args)
 	case "help":
 		fmt.Println(usage)
+	case "guide":
+		fmt.Println(guide)
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)

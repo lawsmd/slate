@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/lawsmd/slate"
+	"github.com/lawsmd/slate/internal/textfile"
 )
 
 // shot renders a file and writes the editor's frame as a PNG. It needs no
 // terminal, so it serves for checking the rendering. A file is read as open
-// reads it: a .txt file as plain text, any other as Markdown.
+// reads it: a .txt file as plain text, a note in an Obsidian vault with
+// Obsidian's links, and any other as Markdown. -target names another target.
 func shot(args []string) error {
 	fs := flag.NewFlagSet("shot", flag.ExitOnError)
 	out := fs.String("o", "slate.png", "PNG file to write")
@@ -25,6 +27,7 @@ func shot(args []string) error {
 	md := fs.Bool("md", false, "print the document as Markdown")
 	title := fs.Bool("title", false, "show the file's name above the text, as slate FILE does")
 	terminal := fs.Bool("terminal", false, "use the colours and code font of Windows Terminal's settings")
+	as := fs.String("target", "", "the target to read the file as: markdown, obsidian, jira or text")
 	fs.Parse(args)
 
 	var doc []byte
@@ -34,10 +37,16 @@ func shot(args []string) error {
 		if doc, err = os.ReadFile(fs.Arg(0)); err != nil {
 			return err
 		}
-		target, _ = fileTarget(fs.Arg(0))
-		if *title {
-			name = fileTitle(fs.Arg(0))
+		target, _ = textfile.Target(fs.Arg(0))
+		if _, ok := inVault(fs.Arg(0)); ok && target == "markdown" {
+			target = "obsidian" // as slate FILE reads a vault's note
 		}
+		if *title {
+			name = textfile.Title(fs.Arg(0))
+		}
+	}
+	if *as != "" {
+		target = *as
 	}
 	var theme slate.Theme
 	if *terminal {

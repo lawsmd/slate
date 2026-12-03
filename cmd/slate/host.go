@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -20,6 +19,9 @@ import (
 
 	"github.com/lawsmd/slate"
 	"github.com/lawsmd/slate/bubble"
+	"github.com/lawsmd/slate/internal/textfile"
+	"github.com/lawsmd/slate/obsidian"
+	"github.com/lawsmd/slate/obsidian/tui"
 )
 
 // demoUsers stands in for a platform's user search.
@@ -49,19 +51,15 @@ var (
 	warn = lipgloss.NewStyle().Foreground(lipgloss.Color("3")) // the scheme's yellow
 )
 
-// bom is the byte-order mark some programs put at the start of a UTF-8 file.
-var bom = []byte("\xef\xbb\xbf")
-
 const unsaved = "unsaved changes: ctrl+s saves, ctrl+q again quits without saving"
 
 type host struct {
 	ed    *slate.Editor
 	block *bubble.Model
 
-	path   string // the file; empty in comment mode
-	target string // how the file is read: "markdown" or "text"
-	crlf   bool   // the file used CRLF line endings
-	bom    bool   // the file started with a byte-order mark
+	file   textfile.File // the file; its Path is empty in comment mode
+	path   string        // the file's path
+	target string        // how the file is read: "markdown" or "text"
 	w, h   int
 	help   bool
 	status string          // the last message, in place of the key hints
@@ -74,100 +72,70 @@ type host struct {
 	background   string // as reported by the terminal
 }
 
-// fileTarget returns the target a file is edited with, chosen by the file's
-// extension: "markdown" or "text". ok is false for a file slate does not open.
-func fileTarget(path string) (target string, ok bool) {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".md", ".markdown":
-		return "markdown", true
-	case ".txt":
-		return "text", true
-	}
-	return "", false
-}
-
-// fileTitle returns a file's name without its extension, which is the title
-// shown above its text.
-func fileTitle(path string) string {
-	base := filepath.Base(path)
-	return strings.TrimSuffix(base, filepath.Ext(base))
-}
-
-// renamed returns the path a file has when its title becomes name: the same
-// directory and extension. It refuses a name that a file cannot have and a
-// name another file has.
-func renamed(path, name string) (string, error) {
-	if strings.ContainsAny(name, `\/:*?"<>|`) {
-		return "", errors.New(`a file name cannot hold \ / : * ? " < > |`)
-	}
-	if name == "" || strings.Trim(name, ". ") != name {
-		// Windows drops a dot or a space at either end of a name.
-		return "", errors.New("a file name cannot start or end with a dot or a space")
-	}
-	to := filepath.Join(filepath.Dir(path), name+filepath.Ext(path))
-	there, err := os.Lstat(to)
-	if err != nil {
-		return to, nil
-	}
-	// A change of case alone finds the file itself on Windows.
-	if here, err := os.Lstat(path); err == nil && os.SameFile(here, there) {
-		return to, nil
-	}
-	return "", fmt.Errorf("%s already exists", filepath.Base(to))
-}
-
 // rename gives the file the name the user typed in the title, and tells the
 // editor which name holds now.
 func (h *host) rename(name string) {
-	old := fileTitle(h.path)
+	old := textfile.Title(h.path)
 	if name == old {
 		return
 	}
-	to, err := renamed(h.path, name)
-	if err == nil {
-		// A document that was never saved has no file to rename yet.
-		if err = os.Rename(h.path, to); errors.Is(err, os.ErrNotExist) {
-			err = nil
-		}
-	}
+	to, err := textfile.Rename(h.path, name)
 	if err != nil {
 		h.ed.SetName(old)
 		h.say("not renamed: "+err.Error(), true)
 		return
 	}
-	h.path = to
+	h.path, h.file.Path = to, to
 	h.ed.SetName(name)
 	abs, _ := filepath.Abs(to)
 	h.block.Describe(filepath.Base(to), map[string]string{"file": abs})
 	h.say("renamed to "+filepath.Base(to), false)
 }
 
+// inVault returns the Obsidian vault that holds path, which the vault's app
+// opens. SLATE_VAULT=0 turns that off: a note then opens alone, as a file
+// outside a vault does.
+func inVault(path string) (*obsidian.Vault, bool) {
+	if os.Getenv("SLATE_VAULT") == "0" {
+		return nil, false
+	}
+	root, ok := obsidian.Find(path)
+	if !ok {
+		return nil, false
+	}
+	v, err := obsidian.Open(root)
+	return v, err == nil
+}
+
 // open edits one file. A file that does not exist starts empty, and the
-// first save makes it.
+// first save makes it. A file in an Obsidian vault opens in the vault's app,
+// which has tabs and follows links, and so does the vault's folder.
 func open(args []string) error {
 	if len(args) != 1 {
 		return errors.New("give one file to open")
 	}
 	h := &host{path: args[0]}
 	name := filepath.Base(h.path)
+	if info, err := os.Stat(h.path); err == nil && info.IsDir() {
+		v, ok := inVault(h.path)
+		if !ok {
+			return fmt.Errorf("%s: a folder; slate opens the folder of an Obsidian vault, or a file", name)
+		}
+		return tui.Run(v, "")
+	}
 	var ok bool
-	if h.target, ok = fileTarget(h.path); !ok {
+	if h.target, ok = textfile.Target(h.path); !ok {
 		return fmt.Errorf("%s: unsupported file type; slate opens .md and .txt files", name)
 	}
-	data, err := os.ReadFile(h.path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if v, ok := inVault(h.path); ok {
+		return tui.Run(v, h.path)
+	}
+	file, text, err := textfile.Load(h.path)
+	if err != nil {
 		return err
 	}
-	// The editor works in LF and without the mark. Both come back on save.
-	h.bom = bytes.HasPrefix(data, bom)
-	data = bytes.TrimPrefix(data, bom)
-	if !utf8.Valid(data) {
-		// The editor would replace each byte it cannot read, and a save
-		// would write the replacements over the file.
-		return fmt.Errorf("%s: not UTF-8 text; slate would damage it on save", name)
-	}
-	h.crlf = bytes.Contains(data, []byte("\r\n"))
-	_, err = h.run(strings.ReplaceAll(string(data), "\r\n", "\n"))
+	h.file = file
+	_, err = h.run(text)
 	return err
 }
 
@@ -199,7 +167,7 @@ func (h *host) run(text string) (json.RawMessage, error) {
 		abs, _ := filepath.Abs(h.path)
 		cfg.Target, cfg.Title, cfg.Meta = h.target, filepath.Base(h.path), map[string]string{"file": abs}
 		// The file's name is the title above the text. Editing it renames the file.
-		cfg.Name = fileTitle(h.path)
+		cfg.Name = textfile.Title(h.path)
 	}
 	// Open chooses how to draw in this terminal and takes its colours.
 	block, err := bubble.Open(cfg)
@@ -312,14 +280,7 @@ func (h *host) save() (tea.Model, tea.Cmd) {
 	}
 	text, err := h.ed.Markdown(ctx)
 	if err == nil {
-		if h.crlf {
-			text = strings.ReplaceAll(text, "\n", "\r\n")
-		}
-		data := []byte(text)
-		if h.bom {
-			data = append(bytes.Clone(bom), data...)
-		}
-		err = os.WriteFile(h.path, data, 0o644)
+		err = h.file.Save(text)
 	}
 	if err != nil {
 		h.say("not saved: "+err.Error(), true)
