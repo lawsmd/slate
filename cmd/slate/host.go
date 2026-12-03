@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -40,34 +41,32 @@ func demoMentions(_ context.Context, query string) ([]slate.Mention, error) {
 	return out, nil
 }
 
-var helpLines = []string{
-	"ctrl+s      save (notes) or submit (comment)",
-	"ctrl+q      quit without saving",
-	"f1          show or hide this help",
-	"",
-	"ctrl+b/i/e  bold, italic, inline code",
-	"```         start a code block",
-	"alt+l       choose a code block's language",
-	"@           mention a person",
-	"ctrl+c/x/v  copy, cut, paste",
-	"ctrl+z/y    undo, redo",
-}
-
+// The cells around the block take the terminal's own colours, as the block
+// does.
 var (
-	dim    = lipgloss.NewStyle().Foreground(lipgloss.Color("#737aa2"))
-	accent = lipgloss.NewStyle().Foreground(lipgloss.Color("#7aa2f7")).Bold(true)
-	warn   = lipgloss.NewStyle().Foreground(lipgloss.Color("#e0af68"))
+	dim  = lipgloss.NewStyle().Faint(true)
+	bold = lipgloss.NewStyle().Bold(true)
+	warn = lipgloss.NewStyle().Foreground(lipgloss.Color("3")) // the scheme's yellow
 )
+
+// bom is the byte-order mark some programs put at the start of a UTF-8 file.
+var bom = []byte("\xef\xbb\xbf")
+
+const unsaved = "unsaved changes: ctrl+s saves, ctrl+q again quits without saving"
 
 type host struct {
 	ed    *slate.Editor
 	block *bubble.Model
 
-	path   string // the note's file; empty in comment mode
-	crlf   bool   // the note used CRLF line endings
+	path   string // the file; empty in comment mode
+	target string // how the file is read: "markdown" or "text"
+	crlf   bool   // the file used CRLF line endings
+	bom    bool   // the file started with a byte-order mark
 	w, h   int
 	help   bool
-	status string
+	status string          // the last message, in place of the key hints
+	alert  bool            // the message reports a problem
+	asked  bool            // ctrl+q was pressed with unsaved changes
 	result json.RawMessage // the submitted comment
 	err    error
 
@@ -75,18 +74,98 @@ type host struct {
 	background   string // as reported by the terminal
 }
 
-func notes(args []string) error {
-	fs := flag.NewFlagSet("notes", flag.ExitOnError)
-	fs.Parse(args)
-	if fs.NArg() != 1 {
-		return errors.New("notes needs one file")
+// fileTarget returns the target a file is edited with, chosen by the file's
+// extension: "markdown" or "text". ok is false for a file slate does not open.
+func fileTarget(path string) (target string, ok bool) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".md", ".markdown":
+		return "markdown", true
+	case ".txt":
+		return "text", true
 	}
-	h := &host{path: fs.Arg(0)}
+	return "", false
+}
+
+// fileTitle returns a file's name without its extension, which is the title
+// shown above its text.
+func fileTitle(path string) string {
+	base := filepath.Base(path)
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
+// renamed returns the path a file has when its title becomes name: the same
+// directory and extension. It refuses a name that a file cannot have and a
+// name another file has.
+func renamed(path, name string) (string, error) {
+	if strings.ContainsAny(name, `\/:*?"<>|`) {
+		return "", errors.New(`a file name cannot hold \ / : * ? " < > |`)
+	}
+	if name == "" || strings.Trim(name, ". ") != name {
+		// Windows drops a dot or a space at either end of a name.
+		return "", errors.New("a file name cannot start or end with a dot or a space")
+	}
+	to := filepath.Join(filepath.Dir(path), name+filepath.Ext(path))
+	there, err := os.Lstat(to)
+	if err != nil {
+		return to, nil
+	}
+	// A change of case alone finds the file itself on Windows.
+	if here, err := os.Lstat(path); err == nil && os.SameFile(here, there) {
+		return to, nil
+	}
+	return "", fmt.Errorf("%s already exists", filepath.Base(to))
+}
+
+// rename gives the file the name the user typed in the title, and tells the
+// editor which name holds now.
+func (h *host) rename(name string) {
+	old := fileTitle(h.path)
+	if name == old {
+		return
+	}
+	to, err := renamed(h.path, name)
+	if err == nil {
+		// A document that was never saved has no file to rename yet.
+		if err = os.Rename(h.path, to); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	}
+	if err != nil {
+		h.ed.SetName(old)
+		h.say("not renamed: "+err.Error(), true)
+		return
+	}
+	h.path = to
+	h.ed.SetName(name)
+	abs, _ := filepath.Abs(to)
+	h.block.Describe(filepath.Base(to), map[string]string{"file": abs})
+	h.say("renamed to "+filepath.Base(to), false)
+}
+
+// open edits one file. A file that does not exist starts empty, and the
+// first save makes it.
+func open(args []string) error {
+	if len(args) != 1 {
+		return errors.New("give one file to open")
+	}
+	h := &host{path: args[0]}
+	name := filepath.Base(h.path)
+	var ok bool
+	if h.target, ok = fileTarget(h.path); !ok {
+		return fmt.Errorf("%s: unsupported file type; slate opens .md and .txt files", name)
+	}
 	data, err := os.ReadFile(h.path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	// The editor works in LF. The file's own line endings come back on save.
+	// The editor works in LF and without the mark. Both come back on save.
+	h.bom = bytes.HasPrefix(data, bom)
+	data = bytes.TrimPrefix(data, bom)
+	if !utf8.Valid(data) {
+		// The editor would replace each byte it cannot read, and a save
+		// would write the replacements over the file.
+		return fmt.Errorf("%s: not UTF-8 text; slate would damage it on save", name)
+	}
 	h.crlf = bytes.Contains(data, []byte("\r\n"))
 	_, err = h.run(strings.ReplaceAll(string(data), "\r\n", "\n"))
 	return err
@@ -111,16 +190,16 @@ func comment(args []string) error {
 	return err
 }
 
-func (h *host) run(markdown string) (json.RawMessage, error) {
-	cfg := bubble.Config{
-		Options: slate.Options{Markdown: markdown, Target: "markdown", Mentions: demoMentions},
-		Title:   "new comment",
-	}
+func (h *host) run(text string) (json.RawMessage, error) {
+	cfg := bubble.Config{Options: slate.Options{Markdown: text}}
 	if h.path == "" {
-		cfg.Target = "jira" // a comment is written for Jira
+		// A comment is written for Jira, to people the platform knows.
+		cfg.Target, cfg.Mentions, cfg.Title = "jira", demoMentions, "new comment"
 	} else {
 		abs, _ := filepath.Abs(h.path)
-		cfg.Title, cfg.Meta = "note "+filepath.Base(h.path), map[string]string{"file": abs}
+		cfg.Target, cfg.Title, cfg.Meta = h.target, filepath.Base(h.path), map[string]string{"file": abs}
+		// The file's name is the title above the text. Editing it renames the file.
+		cfg.Name = fileTitle(h.path)
 	}
 	// Open chooses how to draw in this terminal and takes its colours.
 	block, err := bubble.Open(cfg)
@@ -156,19 +235,29 @@ func (h *host) Init() tea.Cmd {
 	return tea.Batch(h.block.Init(), h.waitEvent())
 }
 
+// say shows a message in the status line until the document next changes.
+func (h *host) say(text string, alert bool) {
+	h.status, h.alert = text, alert
+}
+
 func (h *host) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		h.w, h.h = msg.Width, msg.Height
-		// Row 0 is the title, the last row the status line, and a border
-		// surrounds the block.
-		return h, tea.Batch(h.block.SetRect(1, 2, h.w-2, h.h-4), h.block.Update(msg))
+		// The block fills the window above the rule and the status line.
+		return h, tea.Batch(h.block.SetRect(0, 0, h.w, h.h-2), h.block.Update(msg))
 	case eventMsg:
 		switch ev := msg.Event.(type) {
+		case slate.Changed:
+			if !h.asked {
+				h.say("", false)
+			}
+		case slate.Named:
+			h.rename(ev.Name)
 		case slate.Restarted:
-			h.status = warn.Render("the editor's browser stopped and was started again")
+			h.say("the editor's browser stopped and was started again", true)
 		case slate.Failed:
-			h.status = warn.Render(ev.Op + " failed: " + ev.Err.Error())
+			h.say(ev.Op+" failed: "+ev.Err.Error(), true)
 		}
 		return h, h.waitEvent()
 	case uv.CellSizeEvent:
@@ -184,8 +273,19 @@ func (h *host) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				f.Close()
 			}
 		}
-		switch msg.String() {
+		key := msg.String()
+		if h.asked && key != "ctrl+q" {
+			// Any other key takes the question back.
+			h.asked = false
+			h.say("", false)
+		}
+		switch key {
 		case "ctrl+q":
+			if h.path != "" && h.ed.Modified() && !h.asked {
+				h.asked = true
+				h.say(unsaved, true)
+				return h, nil
+			}
 			return h, tea.Quit
 		case "ctrl+s":
 			return h.save()
@@ -210,74 +310,140 @@ func (h *host) save() (tea.Model, tea.Cmd) {
 		h.result, h.err = h.ed.ADF(ctx)
 		return h, tea.Quit
 	}
-	md, err := h.ed.Markdown(ctx)
+	text, err := h.ed.Markdown(ctx)
 	if err == nil {
 		if h.crlf {
-			md = strings.ReplaceAll(md, "\n", "\r\n")
+			text = strings.ReplaceAll(text, "\n", "\r\n")
 		}
-		err = os.WriteFile(h.path, []byte(md), 0o644)
+		data := []byte(text)
+		if h.bom {
+			data = append(bytes.Clone(bom), data...)
+		}
+		err = os.WriteFile(h.path, data, 0o644)
 	}
 	if err != nil {
-		h.status = warn.Render("not saved: " + err.Error())
+		h.say("not saved: "+err.Error(), true)
 		return h, nil
 	}
 	h.ed.MarkSaved()
-	h.status = "saved " + filepath.Base(h.path)
+	h.say("saved "+filepath.Base(h.path), false)
 	return h, nil
+}
+
+// helpLines lists the keys that do something in this document.
+func (h *host) helpLines() []string {
+	lines := []string{
+		"ctrl+s      save",
+		"ctrl+q      quit; asks first when there are unsaved changes",
+		"f1          show or hide this help",
+		"",
+	}
+	if h.path == "" {
+		lines[0], lines[1] = "ctrl+s      submit", "ctrl+q      quit without submitting"
+	} else {
+		lines = append(lines,
+			"click, up   edit the name at the top; enter renames the file,",
+			"            esc keeps the old name",
+			"",
+		)
+	}
+	if h.target != "text" {
+		lines = append(lines,
+			"ctrl+b/i/e  bold, italic, inline code",
+			"```         start a code block",
+			"alt+l       choose a code block's language",
+		)
+	}
+	if h.path == "" {
+		lines = append(lines, "@           mention a person")
+	}
+	return append(lines,
+		"ctrl+c/x/v  copy, cut, paste",
+		"ctrl+z/y    undo, redo",
+	)
+}
+
+// fit cuts text to at most width cells.
+func fit(text string, width int) string {
+	if lipgloss.Width(text) <= width {
+		return text
+	}
+	if width < 1 {
+		return ""
+	}
+	r := []rune(text)
+	for len(r) > 0 && lipgloss.Width(string(r))+1 > width {
+		r = r[:len(r)-1]
+	}
+	return string(r) + "…"
+}
+
+// statusLine is the window's last row: the document's name on the left, and
+// on the right the last message or else the keys.
+func (h *host) statusLine() string {
+	name, verb := "new comment", "submit"
+	if h.path != "" {
+		name, verb = filepath.Base(h.path), "save"
+	}
+	modified := ""
+	if h.ed.Modified() {
+		modified = " (modified)"
+	}
+	right, style := "ctrl+s "+verb+"   ctrl+q quit   f1 help", dim
+	if h.status != "" {
+		right, style = h.status, lipgloss.NewStyle()
+		if h.alert {
+			style = warn
+		}
+	}
+	// The message counts for more than the name when both do not fit.
+	right = fit(right, h.w-2)
+	name = fit(name, max(h.w-3-lipgloss.Width(modified)-lipgloss.Width(right), 0))
+	left := " " + bold.Render(name) + warn.Render(modified)
+	gap := h.w - 1 - lipgloss.Width(left) - lipgloss.Width(right)
+	if gap < 1 {
+		return " " + style.Render(right)
+	}
+	return left + strings.Repeat(" ", gap) + style.Render(right)
 }
 
 func (h *host) View() tea.View {
 	v := tea.View{AltScreen: true, MouseMode: tea.MouseModeCellMotion, ReportFocus: true}
-	if h.w < 20 || h.h < 8 {
+	if h.w < 20 || h.h < 4 {
 		v.Content = "window too small"
 		return v
 	}
-	inner := h.w - 2
-	rows := h.h - 4
-
-	title := "new comment"
-	if h.path != "" {
-		title = filepath.Base(h.path)
-	}
-	modified := ""
-	if h.ed.Modified() {
-		modified = warn.Render(" (modified)")
-	}
+	rows := h.h - 2
 
 	// The popup is drawn over the block's blank cells.
 	popup := map[int]string{}
 	if h.help {
+		lines := h.helpLines()
 		width := 0
-		for _, l := range helpLines {
-			width = max(width, len(l))
+		for _, l := range lines {
+			width = max(width, lipgloss.Width(l))
 		}
-		top := max((rows-len(helpLines)-2)/2, 0)
-		left := max((inner-width-4)/2, 0)
+		top := max((rows-len(lines)-2)/2, 0)
+		left := max((h.w-width-4)/2, 0)
 		box := func(s string) string { return strings.Repeat(" ", left) + s }
 		popup[top] = box(dim.Render("╭" + strings.Repeat("─", width+2) + "╮"))
-		for i, l := range helpLines {
-			popup[top+1+i] = box(dim.Render("│") + " " + l + strings.Repeat(" ", width-len(l)) + " " + dim.Render("│"))
+		for i, l := range lines {
+			popup[top+1+i] = box(dim.Render("│") + " " + l + strings.Repeat(" ", width-lipgloss.Width(l)) + " " + dim.Render("│"))
 		}
-		popup[top+1+len(helpLines)] = box(dim.Render("╰" + strings.Repeat("─", width+2) + "╯"))
+		popup[top+1+len(lines)] = box(dim.Render("╰" + strings.Repeat("─", width+2) + "╯"))
 	}
 
 	var b strings.Builder
-	b.WriteString(" " + accent.Render(title) + modified + "\n")
-	b.WriteString(dim.Render("╭"+strings.Repeat("─", inner)+"╮") + "\n")
-	blank := strings.Repeat(" ", inner)
+	blank := strings.Repeat(" ", h.w)
 	for r := 0; r < rows; r++ {
 		content := blank
 		if p, ok := popup[r]; ok {
-			content = p + strings.Repeat(" ", max(inner-lipgloss.Width(p), 0))
+			content = p + strings.Repeat(" ", max(h.w-lipgloss.Width(p), 0))
 		}
-		b.WriteString(dim.Render("│") + content + dim.Render("│") + "\n")
+		b.WriteString(content + "\n")
 	}
-	b.WriteString(dim.Render("╰"+strings.Repeat("─", inner)+"╯") + "\n")
-	status := h.status
-	if status == "" {
-		status = "ctrl+s " + map[bool]string{true: "save", false: "submit"}[h.path != ""] + "   ctrl+q quit   f1 help"
-	}
-	b.WriteString(" " + dim.Render(status))
+	b.WriteString(dim.Render(strings.Repeat("─", h.w)) + "\n")
+	b.WriteString(h.statusLine())
 	v.Content = b.String()
 	return v
 }

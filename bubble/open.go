@@ -1,6 +1,8 @@
 package bubble
 
 import (
+	"maps"
+	"os"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -39,8 +41,10 @@ type Config struct {
 //     Config.Painter names the painter and skips the search.
 //   - It takes colours and the code font from Windows Terminal's settings
 //     where they can be read, follows a change of colour scheme in a host
-//     that answers no colour query, and otherwise uses the colours the
-//     terminal itself reports.
+//     that answers no colour query, and otherwise uses the background and
+//     foreground the terminal itself reports. In Windows Terminal the
+//     colours of links, code syntax and callouts are the scheme's own; in
+//     another terminal they are slate's defaults.
 //   - It refuses to start under tmux or Zellij, which drop the image, unless
 //     SLATE_FORCE=1 is set.
 //
@@ -64,6 +68,11 @@ func Open(cfg Config) (*Model, error) {
 	terminal, _ := slate.WindowsTerminalTheme()
 	if !host.Mute {
 		terminal.Background, terminal.Foreground, terminal.Selection = "", "", ""
+		if os.Getenv("WT_SESSION") == "" {
+			// Another terminal on a machine that has Windows Terminal: the
+			// scheme in that file is not the one on screen.
+			terminal.Accent, terminal.Vars = "", nil
+		}
 	}
 	opts := cfg.Options
 	custom := opts.Theme
@@ -119,7 +128,8 @@ func (m *Model) terminalTheme(msg tea.Msg) (tea.Cmd, bool) {
 		m.setTheme(slate.Theme{Foreground: msg.String()})
 	case themeMsg:
 		if t, old := slate.Theme(msg), m.terminal; t.Background != old.Background || t.Foreground != old.Foreground ||
-			t.Selection != old.Selection || t.MonoFont != old.MonoFont {
+			t.Selection != old.Selection || t.MonoFont != old.MonoFont || t.Accent != old.Accent ||
+			!maps.Equal(t.Vars, old.Vars) {
 			m.terminal = t
 			m.setTheme(t)
 		}

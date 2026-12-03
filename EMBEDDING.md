@@ -35,7 +35,7 @@ defer slate.Shutdown()  // with Warm: stops the browser at exit
 
 block, err := bubble.Open(bubble.Config{
     Options: slate.Options{
-        Target:   "jira",        // or "markdown"
+        Target:   "jira",        // or "markdown", or "text"
         Markdown: draft,         // the initial text
         Mentions: searchUsers,   // optional: func(ctx, query) ([]slate.Mention, error)
     },
@@ -51,6 +51,18 @@ error under tmux or Zellij, which drop the image. A host needs `slate.New`, `bub
 and `Through` only to do one of those differently. To draw in a multiplexer slate has no
 painter for, write a `bubble.Painter` and add it with `bubble.Register` before the first
 `Open`, or set `Config.Painter`. `README.md` shows how under "Other multiplexers".
+
+The colours `Open` takes are the terminal's background, foreground and selection. In
+Windows Terminal it also takes the scheme's blue for links and mentions, and the scheme's
+colours for code syntax and callouts. A colour the host sets in `Options.Theme` wins over
+the terminal's: set `Theme.Accent`, or a name such as `syn-keyword` in `Theme.Vars`, to
+keep a fixed colour there.
+
+`Options.Name` shows the document's name above the text as a title the user can edit. When
+they do, `ed.Events()` delivers `slate.Named` with the new name, and the editor keeps
+showing the old one until the host answers: rename what the name stands for, then call
+`ed.SetName` with the new name, or with the old one to refuse. `cmd/slate/host.go` renames
+a file this way. Leave `Name` empty for a block with no title, such as a comment box.
 
 Without `Warm`, the first block takes about 0.8 s to open and later ones about 0.3 s.
 With `Warm` at startup, a block opened a second later appears at once.
@@ -233,7 +245,7 @@ cmd := pic.Show(whole, view)         // where it is, and where it may be drawn
 
 - The box is empty: the terminal does not show Sixel, or the host draws over the cells,
   or messages do not reach `block.Update`.
-- A key does nothing: run the demo host with `SLATE_KEYLOG=keys.log` and read what the
+- A key does nothing: run `slate` with `SLATE_KEYLOG=keys.log` and read what the
   terminal reported for that key. Terminal settings can remap keys before slate sees them.
 - Inside Herdr, set `SLATE_HERDR_LOG=herdr.log` to see where the image is drawn and when
   it is restored. `README.md` describes how the Herdr path works and its limits.

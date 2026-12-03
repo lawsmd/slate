@@ -1,5 +1,5 @@
 // A target is a place the document goes after it is written: a Jira comment,
-// an Obsidian note, a Markdown file. It owns the syntax the editor accepts,
+// an Obsidian note, a Markdown file, a text file. It owns the syntax the editor accepts,
 // how that syntax is drawn while writing, and the export.
 //
 // The editor parses with the target's `syntax`, and `parse` here builds the
@@ -8,11 +8,12 @@
 // To add a target, write one file that exports a Target and add it to
 // `targets` below.
 
-import type { Tree } from "@lezer/common";
+import { Tree } from "@lezer/common";
 import { parser as commonmark, type MarkdownExtension } from "@lezer/markdown";
 import type { RenderConfig } from "../config";
 import { jira } from "./jira";
 import { markdown } from "./markdown";
+import { text } from "./text";
 
 /** A document and its syntax tree, parsed with a target's syntax. */
 export interface Source {
@@ -37,6 +38,11 @@ export interface Loss {
 
 export interface Target {
   name: string;
+  /**
+   * The document is plain text. The editor reads none of it as Markdown,
+   * draws it as typed and gives it an empty syntax tree.
+   */
+  plain?: boolean;
   /** Markdown extensions beyond CommonMark. The editor and the export both parse with them. */
   syntax: MarkdownExtension[];
   /** Styles for the live view. Missing keys keep the editor's defaults. */
@@ -50,7 +56,7 @@ export interface Target {
   importLoss?(body: string): string[];
 }
 
-export const targets: Record<string, Target> = { markdown, jira };
+export const targets: Record<string, Target> = { markdown, jira, text };
 
 export const defaultTarget = "markdown";
 
@@ -63,5 +69,6 @@ export function target(name: string): Target {
 
 /** Parses text the way the editor does while it shows that target. */
 export function parse(t: Target, text: string): Source {
+  if (t.plain) return { text, tree: Tree.empty };
   return { text, tree: commonmark.configure(t.syntax).parse(text) };
 }

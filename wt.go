@@ -16,6 +16,11 @@ import (
 // The profile is the one in WT_PROFILE_ID, or the default profile. Colours
 // come from the profile's colour scheme, and only from schemes the settings
 // file defines: the built-in schemes are not in it.
+//
+// The scheme's background, foreground and selection go to the fields of
+// those names. Its sixteen colours set Accent and, in Vars, the colours of
+// code syntax and of callouts: links are the scheme's blue, strings its
+// green, an error its red.
 func WindowsTerminalTheme() (t Theme, ok bool) {
 	local := os.Getenv("LOCALAPPDATA")
 	if local == "" {
@@ -45,6 +50,46 @@ type wtProfile struct {
 	} `json:"font"`
 }
 
+// wtScheme is a colour scheme, with those of its sixteen colours slate uses.
+type wtScheme struct {
+	Name                string `json:"name"`
+	Background          string `json:"background"`
+	Foreground          string `json:"foreground"`
+	SelectionBackground string `json:"selectionBackground"`
+	Red                 string `json:"red"`
+	Green               string `json:"green"`
+	Yellow              string `json:"yellow"`
+	Blue                string `json:"blue"`
+	Purple              string `json:"purple"`
+	Cyan                string `json:"cyan"`
+	BrightBlue          string `json:"brightBlue"`
+	BrightCyan          string `json:"brightCyan"`
+}
+
+// palette returns the scheme's colours under the names of the CSS variables
+// they set. See web/src/style.css.
+func (s wtScheme) palette() map[string]string {
+	vars := map[string]string{}
+	for name, colour := range map[string]string{
+		"syn-function": s.Blue, "info": s.Blue,
+		"syn-keyword": s.Purple, "note": s.Purple,
+		"syn-string": s.Green, "success": s.Green,
+		"syn-number": s.Yellow, "warning": s.Yellow,
+		"syn-type":     s.Cyan,
+		"syn-property": s.BrightCyan,
+		"syn-operator": s.BrightBlue,
+		"error":        s.Red,
+	} {
+		if colour != "" {
+			vars[name] = colour
+		}
+	}
+	if len(vars) == 0 {
+		return nil
+	}
+	return vars
+}
+
 func windowsTerminalTheme(data []byte, profileID string) (Theme, bool) {
 	var settings struct {
 		DefaultProfile string `json:"defaultProfile"`
@@ -52,12 +97,7 @@ func windowsTerminalTheme(data []byte, profileID string) (Theme, bool) {
 			Defaults wtProfile   `json:"defaults"`
 			List     []wtProfile `json:"list"`
 		} `json:"profiles"`
-		Schemes []struct {
-			Name                string `json:"name"`
-			Background          string `json:"background"`
-			Foreground          string `json:"foreground"`
-			SelectionBackground string `json:"selectionBackground"`
-		} `json:"schemes"`
+		Schemes []wtScheme `json:"schemes"`
 	}
 	// A program that rewrites the file, such as PowerShell, may start it
 	// with a byte-order mark.
@@ -81,6 +121,7 @@ func windowsTerminalTheme(data []byte, profileID string) (Theme, bool) {
 			for _, s := range settings.Schemes {
 				if s.Name == name {
 					t.Background, t.Foreground, t.Selection = s.Background, s.Foreground, s.SelectionBackground
+					t.Accent, t.Vars = s.Blue, s.palette()
 				}
 			}
 		}

@@ -19,7 +19,7 @@ look like a terminal. Outside it, the host application draws its usual cells.
 
 ## Uses
 
-- Notes, saved as Markdown.
+- Markdown and text files, edited in place with `slate FILE`: notes, an Obsidian vault.
 - Comments written in a host application and sent to a ticketing platform. The first host
   is tui-q, sending Jira comments as Atlassian Document Format.
 - Colours and font set to match the terminal theme.
@@ -61,17 +61,51 @@ request sent after the image:
 slate uses the last mode. The reply shows the terminal has read the image. It does not
 show that the image is on screen, so judge the feel with `-manual`.
 
-## Demo host
+## Command line
 
 ```
-go build -o bin/slate.exe ./cmd/slate
-bin\slate notes file.md          # edit a note; ctrl+s saves
-bin\slate comment -o out.json    # write a comment; ctrl+s writes it as ADF
-bin\slate shot -o out.png file.md  # render to a PNG without a terminal
+go install ./cmd/slate           # puts slate on the PATH, in Go's bin directory
+slate file.md                    # edit a file; ctrl+s saves, ctrl+q quits
+slate comment -o out.json        # write a comment; ctrl+s writes it as ADF
+slate shot -o out.png file.md    # render to a PNG without a terminal
 ```
 
-`f1` lists the keys. `ctrl+q` quits. With `SLATE_KEYLOG` set to a file path, the demo
-host writes there each key press as the terminal reported it.
+`slate FILE` opens a Markdown file (`.md`, `.markdown`) or a text file (`.txt`). A path
+with no file behind it starts an empty document, and the first `ctrl+s` makes the file.
+Any other extension is refused with a message.
+
+The editor fills the pane above one status line, in the terminal's own colours. A `.txt`
+file is shown as typed: nothing in it is read as Markdown. `f1` lists the keys. `ctrl+q`
+with unsaved changes asks for a second `ctrl+q`.
+
+The file's name, without its extension, is the title above the text, as in Obsidian. A
+click on it, or arrow up from the first line, puts the cursor there. Enter, arrow down or
+leaving the title renames the file in its directory and keeps its extension. Escape keeps
+the old name. slate refuses a name another file has and a name a file cannot have, and
+says why in the status line. The rename changes the one file: links to it in other notes
+stay as they were.
+
+A save writes the text as typed, with the line endings the file had and its byte-order
+mark if it had one. slate refuses to open a file that is not UTF-8, because a save would
+damage it.
+
+To open files from a file manager, name `slate` as the opener for those extensions and
+have the file manager wait for it. For Yazi, in `yazi.toml`:
+
+```toml
+[opener]
+slate = [
+  { run = 'slate %s1', block = true, desc = "slate" },
+]
+
+[open]
+prepend_rules = [
+  { url = "*.{md,markdown,txt}", use = [ "slate", "edit", "reveal" ] },
+]
+```
+
+With `SLATE_KEYLOG` set to a file path, `slate` writes there each key press as the
+terminal reported it.
 
 ## Using slate from a host
 
@@ -214,7 +248,9 @@ The helper is the host's own executable, started again with `SLATE_HERDR_HELPER`
 
 A Herdr pane answers no colour query, so `bubble.Open` reads the colour scheme and font
 from Windows Terminal's `settings.json` with `slate.WindowsTerminalTheme()`, and reads it
-again every two seconds to follow a change of scheme.
+again every two seconds to follow a change of scheme. The scheme's blue, green, red and
+the rest colour links, code syntax and callouts. Only schemes defined in `settings.json`
+can be read: with one of Windows Terminal's built-in schemes slate keeps its defaults.
 
 Limits found so far:
 
@@ -248,7 +284,7 @@ and `-cells` prints the characters and attributes the console holds.
 ## Targets
 
 A target is where the document goes when it is written: a Jira comment, a Markdown file,
-later an Obsidian note. `Options.Target` names it. The target sets the Markdown extensions
+a text file. `Options.Target` names it. The target sets the Markdown extensions
 the editor parses with, the defaults of the live view, and the export. The editor and the
 export parse with the same extensions.
 
@@ -256,6 +292,15 @@ export parse with the same extensions.
 | --- | --- |
 | `markdown` (default) | the Markdown text, `text/markdown` |
 | `jira` | Atlassian Document Format, `application/json` |
+| `text` | the text, `text/plain` |
+
+`markdown` is GitHub-flavoured Markdown with front matter: a YAML block between `---`
+lines at the very start of the document is one `Frontmatter` node, shown as typed in the
+code font. Obsidian's wikilinks, embeds and tags have no special drawing yet. They are
+shown and saved as typed.
+
+`text` is plain text. The editor reads none of it as Markdown, the Markdown keys do
+nothing, and `ed.Tree` returns an empty tree.
 
 `ed.Export(ctx, "")` returns the document in the editor's target's form, and
 `ed.Export(ctx, "jira")` in a named one's. `ed.Import(ctx, body)` loads a document from
@@ -381,7 +426,7 @@ attachments (`web/src/targets/jira-import.ts`).
 | `web/` | the editor page: CodeMirror 6, live preview |
 | `web/src/targets/` | one file per downstream format |
 | `web/dist/index.html` | the built page, embedded in the Go package |
-| `cmd/slate/` | demo host, and the `ls`, `read`, `edit` and `watch` commands |
+| `cmd/slate/` | the `slate` command: the file editor, a demo comment box, and the `ls`, `read`, `edit` and `watch` commands |
 | `cmd/slate-bench/` | latency test |
 | `cmd/slate-probe/` | experiments for drawing under a multiplexer |
 
@@ -391,7 +436,7 @@ and rebuild. Tests: `go test ./...` and `npm test` in `web/`.
 ## Known costs
 
 - Every layer between the application and the screen must pass Sixel through. Windows
-  Terminal panes do. tmux does only when built with Sixel support, and the demo host
+  Terminal panes do. tmux does only when built with Sixel support, and `slate`
   refuses to start under tmux or Zellij unless `SLATE_FORCE=1` is set. Herdr does not pass
   Sixel either, and slate writes around it (see "Herdr").
 - Text in the block is an image. Terminal selection, copy and search do not see it, so

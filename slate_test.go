@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +83,8 @@ func TestWindowsTerminalTheme(t *testing.T) {
 			],
 		},
 		"schemes": [
-			{"name": "Night", "background": "#000000", "foreground": "#ffffff"},
+			{"name": "Night", "background": "#000000", "foreground": "#ffffff",
+				"red": "#ff0000", "green": "#00ff00", "blue": "#0000ff", "brightCyan": "#aaffff"},
 			{"name": "Day", "background": "#eeeeee", "foreground": "#111111", "selectionBackground": "#cccccc"},
 		], /* the end */
 	}`)
@@ -90,12 +92,22 @@ func TestWindowsTerminalTheme(t *testing.T) {
 	if !ok || got.Background != "#000000" || got.Foreground != "#ffffff" || !strings.HasPrefix(got.MonoFont, `"Fira // Code"`) {
 		t.Fatalf("default profile: %+v, %v", got, ok)
 	}
+	// The scheme's colours set the accent, code syntax and callouts. A colour
+	// the scheme leaves out sets nothing.
+	wantVars := map[string]string{"syn-function": "#0000ff", "info": "#0000ff", "syn-string": "#00ff00",
+		"success": "#00ff00", "syn-property": "#aaffff", "error": "#ff0000"}
+	if got.Accent != "#0000ff" || !maps.Equal(got.Vars, wantVars) {
+		t.Fatalf("palette: accent %q, vars %v, want %v", got.Accent, got.Vars, wantVars)
+	}
 	if got, ok := windowsTerminalTheme(append([]byte("\xef\xbb\xbf"), settings...), ""); !ok || got.Background != "#000000" {
 		t.Fatalf("settings that start with a byte-order mark: %+v, %v", got, ok)
 	}
 	got, _ = windowsTerminalTheme(settings, "{B}")
 	if got.Background != "#010203" || got.Foreground != "#111111" || got.Selection != "#cccccc" {
 		t.Fatalf("profile with its own scheme and background: %+v", got)
+	}
+	if got.Accent != "" || got.Vars != nil {
+		t.Fatalf("a profile's scheme replaces the palette of the defaults' scheme: %+v", got)
 	}
 	if _, ok := windowsTerminalTheme([]byte(`{"profiles": {}}`), ""); ok {
 		t.Fatal("settings without colours or font should not be ok")
@@ -486,6 +498,99 @@ func TestTargets(t *testing.T) {
 	if tree.Markdown != "new *text*" || tree.Root.Type != "Document" || tree.Root.To != len(tree.Markdown) ||
 		len(tree.Root.Children) != 1 || tree.Root.Children[0].Type != "Paragraph" {
 		t.Fatalf("tree: %s", raw)
+	}
+
+	// A text document is not Markdown: it is exported as typed, and a key
+	// that writes Markdown does nothing.
+	ed.SetTarget("text")
+	ed.Key(Key{Name: "a", Mod: Ctrl})
+	ed.Key(Key{Name: "b", Mod: Ctrl})
+	if p, err := ed.Export(ctx, ""); err != nil || p.Mime != "text/plain" || p.Body != "new *text*" {
+		t.Fatalf("export as text: %+v, %v", p, err)
+	}
+}
+
+// TestName runs the title above the text: the user edits it, the editor
+// reports the name, and the host's answer is the name that shows.
+func TestName(t *testing.T) {
+	browserTest(t)
+	ed, err := New(Options{Markdown: "body\n", Name: "Old name", Cols: 40, Rows: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ed.Close()
+	ctx := context.Background()
+	// named returns the name of the next Named event, or "" when none comes.
+	named := func(wait time.Duration) string {
+		deadline := time.After(wait)
+		for {
+			select {
+			case ev := <-ed.Events():
+				if n, ok := ev.(Named); ok {
+					return n.Name
+				}
+			case <-deadline:
+				return ""
+			}
+		}
+	}
+	text := func() string {
+		md, err := ed.Markdown(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return md
+	}
+	click := func() {
+		ed.Mouse(Mouse{Col: 5, Row: 1, Button: LeftButton, Action: Press})
+		ed.Mouse(Mouse{Col: 5, Row: 1, Button: LeftButton, Action: Release})
+	}
+
+	// A click puts the cursor in the title. What is typed and pasted there
+	// stays out of the text, and Enter ends the edit.
+	click()
+	ed.Key(Key{Name: "End"})
+	ed.Key(Key{Name: "!"})
+	ed.Paste(" and\nmore")
+	ed.Key(Key{Name: "Enter"})
+	if got := named(5 * time.Second); got != "Old name! and more" {
+		t.Fatalf("the name after an edit: %q", got)
+	}
+	ed.SetName("Old name! and more")
+	if got := text(); got != "body\n" || ed.Modified() {
+		t.Fatalf("an edit of the title changed the text: %q, modified %v", got, ed.Modified())
+	}
+
+	// After Enter the cursor is at the start of the text. Arrow up from the
+	// first line goes back into the title, and Escape drops what was typed.
+	ed.Key(Key{Name: "x"})
+	ed.Key(Key{Name: "ArrowUp"})
+	ed.Key(Key{Name: "z"})
+	ed.Key(Key{Name: "Escape"})
+	ed.Key(Key{Name: "y"})
+	if got := text(); got != "yxbody\n" {
+		t.Fatalf("the text after keys in and out of the title: %q", got)
+	}
+	if got := named(300 * time.Millisecond); got != "" {
+		t.Fatalf("Escape should report no name, got %q", got)
+	}
+
+	// The host refuses a name by setting the old one: the next edit starts
+	// from that. Arrow down leaves the title, which reports the name too.
+	click()
+	ed.Key(Key{Name: "a", Mod: Ctrl})
+	ed.Key(Key{Name: "N"})
+	ed.Key(Key{Name: "ArrowDown"})
+	if got := named(5 * time.Second); got != "N" {
+		t.Fatalf("the name after a second edit: %q", got)
+	}
+	ed.SetName("Old name! and more")
+	click()
+	ed.Key(Key{Name: "End"})
+	ed.Key(Key{Name: "?"})
+	ed.Key(Key{Name: "Enter"})
+	if got := named(5 * time.Second); got != "Old name! and more?" {
+		t.Fatalf("the name after a refused edit: %q", got)
 	}
 }
 

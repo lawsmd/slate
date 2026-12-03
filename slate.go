@@ -78,10 +78,15 @@ type Options struct {
 	// Markdown is the initial document.
 	Markdown string
 	// Target names where the document goes when it is done: "markdown",
-	// the default, or "jira". The target sets the syntax the editor
+	// the default, "jira", or "text". The target sets the syntax the editor
 	// accepts and draws, marks what it cannot carry, and makes the Export.
+	// A "text" document is plain text: nothing in it is read as Markdown.
 	// See web/src/targets.
 	Target string
+	// Name is the document's name. The editor shows it above the text as a
+	// title, as Obsidian shows a note's file name, and the user can edit it
+	// there: see Named. Empty shows no title.
+	Name   string
 	Theme  Theme
 	Render Render
 	// Mentions searches users for the text typed after "@". Nil turns
@@ -105,9 +110,17 @@ type Options struct {
 	BrowserPath string
 }
 
-// Event is something an editor reports through Events: Changed, Restarted or
-// Failed.
+// Event is something an editor reports through Events: Changed, Named,
+// Restarted or Failed.
 type Event interface{ event() }
+
+// Named says the user edited the title to Name, which is never empty. The
+// editor still holds the old name. The host renames what the name stands
+// for, such as a file, and calls SetName with the name that now holds: the
+// new one, or the old one to refuse the change.
+type Named struct {
+	Name string
+}
 
 // Changed says the document changed.
 type Changed struct {
@@ -132,6 +145,7 @@ type Failed struct {
 }
 
 func (Changed) event()   {}
+func (Named) event()     {}
 func (Restarted) event() {}
 func (Failed) event()    {}
 
@@ -179,6 +193,7 @@ type Editor struct {
 	theme  map[string]string
 	render Render
 	target string
+	name   string
 	focus  bool
 	doc    string // the document as the page last sent it
 	head   int    // the cursor's offset in doc
@@ -204,7 +219,7 @@ func New(opts Options) (*Editor, error) {
 		col:     max(opts.Col, 1), row: max(opts.Row, 1),
 		cols: opts.Cols, rows: opts.Rows,
 		cellW: opts.CellWidth, cellH: opts.CellHeight,
-		theme: opts.Theme.vars(), render: opts.Render, target: opts.Target, focus: true,
+		theme: opts.Theme.vars(), render: opts.Render, target: opts.Target, name: opts.Name, focus: true,
 		doc: opts.Markdown,
 	}
 	if e.cols <= 0 {
@@ -308,6 +323,9 @@ func (e *Editor) load(pg *page) error {
 	if e.opts.SteadyCursor {
 		settings["steady"] = true
 	}
+	if e.name != "" {
+		settings["name"] = e.name
+	}
 	doc, head, focus := e.doc, e.head, e.focus
 	e.loading, e.revBase = true, e.rev
 	e.mu.Unlock()
@@ -352,6 +370,7 @@ func (e *Editor) fromPage(pg *page, raw json.RawMessage) {
 		Type   string  `json:"type"`
 		ID     int     `json:"id"`
 		Query  string  `json:"query"`
+		Name   string  `json:"name"`
 		Rev    uint64  `json:"rev"`
 		Origin string  `json:"origin"`
 		Head   int     `json:"head"`
@@ -381,6 +400,10 @@ func (e *Editor) fromPage(pg *page, raw json.RawMessage) {
 		}
 	case "mentions":
 		go e.answerMentions(pg, msg.ID, msg.Query)
+	case "name":
+		if msg.Name != "" {
+			e.emit(Named{Name: msg.Name})
+		}
 	}
 }
 
@@ -422,7 +445,7 @@ func (e *Editor) emit(ev Event) {
 	}
 }
 
-// Events delivers what the editor reports: Changed, Restarted and Failed. A
+// Events delivers what the editor reports: Changed, Named, Restarted and Failed. A
 // host need not read it. The channel holds the newest 64 events.
 func (e *Editor) Events() <-chan Event { return e.events }
 
@@ -752,6 +775,18 @@ func (e *Editor) SetTarget(target string) {
 	e.mu.Unlock()
 	e.post("SetTarget", func(pg *page) error {
 		return e.eval(pg, nil, "slate.configure", map[string]any{"target": target})
+	})
+}
+
+// SetName changes the document's name, which the editor shows above the text
+// as a title. An empty name takes the title away. A host calls it after
+// Named, with the new name to accept it or the old one to refuse it.
+func (e *Editor) SetName(name string) {
+	e.mu.Lock()
+	e.name = name
+	e.mu.Unlock()
+	e.post("SetName", func(pg *page) error {
+		return e.eval(pg, nil, "slate.configure", map[string]any{"name": name})
 	})
 }
 

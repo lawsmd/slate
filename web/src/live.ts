@@ -121,6 +121,13 @@ function build(state: EditorState): DecorationSet {
       }
 
       switch (name) {
+        case "Frontmatter": {
+          // Always as typed: it is data, and a hidden character would change it unseen.
+          const first = doc.lineAt(node.from).number;
+          const last = doc.lineAt(node.to).number;
+          for (let n = first; n <= last; n++) line(doc.line(n).from, "sl-frontmatter");
+          return false;
+        }
         case "Emphasis":
           return inline(node, "sl-em", "EmphasisMark");
         case "StrongEmphasis":

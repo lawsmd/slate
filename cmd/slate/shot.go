@@ -11,8 +11,9 @@ import (
 	"github.com/lawsmd/slate"
 )
 
-// shot renders a Markdown file and writes the editor's frame as a PNG. It
-// needs no terminal, so it serves for checking the rendering.
+// shot renders a file and writes the editor's frame as a PNG. It needs no
+// terminal, so it serves for checking the rendering. A file is read as open
+// reads it: a .txt file as plain text, any other as Markdown.
 func shot(args []string) error {
 	fs := flag.NewFlagSet("shot", flag.ExitOnError)
 	out := fs.String("o", "slate.png", "PNG file to write")
@@ -22,17 +23,29 @@ func shot(args []string) error {
 	blur := fs.Bool("blur", false, "take the focus away before the picture")
 	adf := fs.Bool("adf", false, "print the document as ADF")
 	md := fs.Bool("md", false, "print the document as Markdown")
+	title := fs.Bool("title", false, "show the file's name above the text, as slate FILE does")
+	terminal := fs.Bool("terminal", false, "use the colours and code font of Windows Terminal's settings")
 	fs.Parse(args)
 
 	var doc []byte
+	target, name := "", ""
 	if fs.NArg() > 0 {
 		var err error
 		if doc, err = os.ReadFile(fs.Arg(0)); err != nil {
 			return err
 		}
+		target, _ = fileTarget(fs.Arg(0))
+		if *title {
+			name = fileTitle(fs.Arg(0))
+		}
+	}
+	var theme slate.Theme
+	if *terminal {
+		theme, _ = slate.WindowsTerminalTheme()
 	}
 	start := time.Now()
-	ed, err := slate.New(slate.Options{Markdown: string(doc), Cols: *cols, Rows: *rows, Mentions: demoMentions,
+	ed, err := slate.New(slate.Options{Markdown: string(doc), Target: target, Name: name, Theme: theme,
+		Cols: *cols, Rows: *rows, Mentions: demoMentions,
 		SteadyCursor: true, // the picture does not depend on when it is taken
 	})
 	if err != nil {

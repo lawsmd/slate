@@ -19,6 +19,7 @@ import { openLanguagePicker } from "./langpicker";
 import { liveField } from "./live";
 import { forget } from "./measure";
 import { mentionSource } from "./mentions";
+import { showName, title, titleFocus, titleFocused, titlePaste, titleSelection } from "./title";
 
 const highlight = HighlightStyle.define([
   { tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword], color: "var(--sl-syn-keyword)" },
@@ -36,6 +37,7 @@ const highlight = HighlightStyle.define([
 /** Wraps the selection in a Markdown mark such as `**`, or unwraps it. */
 function toggleWrap(wrap: string): Command {
   return (view) => {
+    if (current.plain) return false;
     const { state } = view;
     view.dispatch(
       state.changeByRange((range) => {
@@ -75,7 +77,7 @@ const slateKeymap = [
 
 /** Typing the third backtick of a fence on an empty line adds the closing fence. */
 const closeFence = EditorView.inputHandler.of((view, from, to, text) => {
-  if (text !== "`" || from !== to) return false;
+  if (current.plain || text !== "`" || from !== to) return false;
   const line = view.state.doc.lineAt(from);
   const before = line.text.slice(0, from - line.from);
   if (!/^[ \t]*``$/.test(before) || line.text.slice(from - line.from).trim()) return false;
@@ -95,14 +97,17 @@ const closeFence = EditorView.inputHandler.of((view, from, to, text) => {
 /** The target the document is written for. */
 let current: Target = target(defaultTarget);
 
+/** The language the editor parses with. A plain target has none: live.ts and blocks.ts find an empty tree. */
 const language = (tg: Target) =>
-  markdown({
-    base: commonmarkLanguage,
-    extensions: tg.syntax,
-    codeLanguages: languages,
-    completeHTMLTags: false,
-    addKeymap: false, // blocks.ts binds Enter and Backspace
-  });
+  tg.plain
+    ? []
+    : markdown({
+        base: commonmarkLanguage,
+        extensions: tg.syntax,
+        codeLanguages: languages,
+        completeHTMLTags: false,
+        addKeymap: false, // blocks.ts binds Enter and Backspace
+      });
 const languageCompartment = new Compartment();
 
 /** Underlines what the current target cannot carry as written. */
@@ -147,6 +152,7 @@ const view = new EditorView({
       syntaxHighlighting(highlight),
       renderCompartment.of(renderConfig.of(defaultRender)),
       trackFocus,
+      title,
       liveField,
       closeFence,
       blocks,
@@ -179,6 +185,8 @@ interface Settings {
   target?: string;
   /** Whether the cursor shows without blinking. */
   steady?: boolean;
+  /** The document's name, shown above the text as a title the user can edit. Empty shows none. */
+  name?: string;
 }
 
 /** The host's own render choices, kept so a change of target can rebuild on them. */
@@ -235,6 +243,7 @@ const api = {
 
   /** The selected text. With cut set, it is also removed. */
   selection(cut = false): string {
+    if (titleFocused()) return titleSelection(view, cut);
     const { state } = view;
     const text = state.selection.ranges.map((r) => state.sliceDoc(r.from, r.to)).join("\n");
     if (cut && text) view.dispatch(state.replaceSelection(""), { userEvent: "delete.cut", scrollIntoView: true });
@@ -242,10 +251,12 @@ const api = {
   },
 
   paste(text: string): void {
+    if (titleFocused()) return titlePaste(view, text);
     view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
   },
 
   focus(on: boolean): void {
+    if (titleFocus(on)) return; // the cursor was in the title, and goes back there
     if (on) view.focus();
     else view.contentDOM.blur();
   },
@@ -271,6 +282,7 @@ const api = {
     }
     if (effects.length) view.dispatch({ effects });
     if (settings.steady !== undefined) setSteady(settings.steady);
+    if (settings.name !== undefined) showName(view, settings.name);
     view.requestMeasure();
   },
 

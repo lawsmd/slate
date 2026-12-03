@@ -1,4 +1,4 @@
-// Command slate is the demo host for the slate editing block, and the
+// Command slate edits a Markdown or text file in the terminal, and is the
 // command-line client for the editors open on this machine.
 package main
 
@@ -8,7 +8,9 @@ import (
 )
 
 const usage = `usage:
-  slate notes file.md          edit a Markdown note; ctrl+s saves
+  slate FILE                   edit a Markdown (.md) or text (.txt) file, or
+                               start one that does not exist yet; ctrl+s
+                               saves, ctrl+q quits, f1 lists the keys
   slate comment [-o out.json]  write a comment; ctrl+s prints it as ADF
   slate shot [flags] file.md   render a file to a PNG, without a terminal
 
@@ -30,27 +32,43 @@ for the editors open in any program on this machine:
 ID may be left out while one editor is open. An edit shows in the editor at
 once, highlighted, and one undo removes it. No command saves or sends.`
 
-func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
+// route names what the arguments ask for and returns the arguments that are
+// left for it: one of the commands, "open" for a file to edit, "help", or ""
+// when there is nothing to go on. A file cannot be taken for a command: no
+// command's name ends in an extension that open accepts.
+func route(args []string) (command string, rest []string) {
+	if len(args) == 0 {
+		return "", nil
 	}
+	switch first := args[0]; first {
+	case "-h", "-help", "--help":
+		return "help", nil
+	case "comment", "shot", "ls", "read", "edit", "watch":
+		return first, args[1:]
+	}
+	return "open", args
+}
+
+func main() {
+	command, args := route(os.Args[1:])
 	var err error
-	switch os.Args[1] {
-	case "notes":
-		err = notes(os.Args[2:])
+	switch command {
+	case "open":
+		err = open(args)
 	case "comment":
-		err = comment(os.Args[2:])
+		err = comment(args)
 	case "shot":
-		err = shot(os.Args[2:])
+		err = shot(args)
 	case "ls":
-		err = list(os.Args[2:])
+		err = list(args)
 	case "read":
-		err = read(os.Args[2:])
+		err = read(args)
 	case "edit":
-		err = edit(os.Args[2:])
+		err = edit(args)
 	case "watch":
-		err = watch(os.Args[2:])
+		err = watch(args)
+	case "help":
+		fmt.Println(usage)
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
