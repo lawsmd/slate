@@ -23,6 +23,11 @@ type Theme struct {
 	Vars map[string]string
 }
 
+// MonoFonts is the default list of fonts for code, as web/src/style.css has
+// it: the usual fixed-width fonts of Windows, macOS and Linux. Put a
+// terminal's own font in front of it to make Theme.MonoFont.
+const MonoFonts = `"Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace`
+
 // vars returns the theme as CSS custom properties.
 func (t Theme) vars() map[string]string {
 	out := map[string]string{}

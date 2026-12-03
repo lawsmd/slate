@@ -7,6 +7,8 @@ import (
 	"image/draw"
 	"image/png"
 	"strconv"
+
+	"github.com/lawsmd/slate/graphics"
 )
 
 // frame is one decoded screencast frame: RGBA pixels, row y at pix[y*stride].
@@ -118,7 +120,8 @@ func (e *Editor) Draw() []byte {
 		out = append(out, ';')
 		out = strconv.AppendInt(out, int64(e.col), 10)
 		out = append(out, 'H')
-		out = e.enc.Encode(out, f.pix[r*rowBytes:], f.stride, w, (end-r)*e.cellH)
+		out = e.format().Draw(out, f.pix[r*rowBytes:], f.stride, w, (end-r)*e.cellH,
+			graphics.Cells{X: e.col - 1, Y: e.row - 1 + r, W: e.cols, H: end - r})
 		r = end
 	}
 	if out == nil {
@@ -164,6 +167,49 @@ func (e *Editor) SetRect(col, row, cols, rows int) {
 	if resized {
 		e.post("SetRect", e.resize)
 	}
+}
+
+// SetFormat changes the image format that Draw writes, for a host that
+// learns what the terminal shows after the editor has opened. The next Draw
+// sends the whole block. What the old format drew stays on screen: write
+// Clear first where that format's images lie over the cells.
+func (e *Editor) SetFormat(format func() graphics.Format) {
+	if format == nil {
+		format = graphics.Sixel
+	}
+	e.mu.Lock()
+	e.enc, e.shown = format(), nil
+	e.mu.Unlock()
+}
+
+// Format returns the name of the image format that Draw writes, such as
+// "sixel".
+func (e *Editor) Format() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.format().Name()
+}
+
+// format returns the editor's image format, which is Sixel until another is
+// set. The caller holds e.mu.
+func (e *Editor) format() graphics.Format {
+	if e.enc == nil {
+		e.enc = graphics.Sixel()
+	}
+	return e.enc
+}
+
+// Clear returns the escape sequences that remove the block's image from the
+// terminal, or nil for a format whose image goes when text is written over
+// it, as a Sixel image does. The next Draw sends the whole block.
+func (e *Editor) Clear() []byte {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.format().InCells() {
+		return nil
+	}
+	e.shown = nil
+	return e.enc.Clear(nil, graphics.Cells{X: e.col - 1, Y: e.row - 1, W: e.cols, H: e.rows})
 }
 
 // SetCellSize sets the pixel size of one terminal cell. Ask the terminal for

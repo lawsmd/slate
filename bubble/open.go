@@ -2,12 +2,12 @@ package bubble
 
 import (
 	"maps"
-	"os"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/lawsmd/slate"
+	"github.com/lawsmd/slate/link"
 )
 
 // Config describes the block that Open makes.
@@ -35,18 +35,20 @@ type Config struct {
 // Open makes an editor and its block, ready for the terminal the host runs
 // in. It is what a host needs in place of slate.New, New and Through:
 //
-//   - It finds the terminal or multiplexer the program runs in among the
-//     hosts slate knows and those added with Register, and takes that host's
-//     painter. In a Herdr pane it draws around Herdr (see package herdr).
+//   - It finds the multiplexer the program runs in among the hosts slate
+//     knows and those added with Register, and takes that host's painter. In
+//     a Herdr pane on Windows it draws around Herdr (see package herdr).
 //     Config.Painter names the painter and skips the search.
-//   - It takes colours and the code font from Windows Terminal's settings
-//     where they can be read, follows a change of colour scheme in a host
-//     that answers no colour query, and otherwise uses the background and
-//     foreground the terminal itself reports. In Windows Terminal the
-//     colours of links, code syntax and callouts are the scheme's own; in
-//     another terminal they are slate's defaults.
-//   - It refuses to start under tmux or Zellij, which drop the image, unless
-//     SLATE_FORCE=1 is set.
+//   - It takes colours and the code font from the settings of the terminal
+//     the program runs in, where slate can read them (see Terminal), follows
+//     a change of colour scheme in a host that answers no colour query, and
+//     otherwise uses the background and foreground the terminal itself
+//     reports. Where the settings are read, the colours of links, code
+//     syntax and callouts are the scheme's own; elsewhere they are slate's
+//     defaults.
+//   - The model asks the terminal, or the multiplexer's pane, whether it
+//     shows images. Where the answer is no, the block shows a notice in
+//     place of the editor (see Model.Notice), unless SLATE_FORCE=1 is set.
 //
 // The model owns what Open made: Close closes the editor as well. Editor
 // returns the editor, for reading and exporting the document. A host with
@@ -65,20 +67,25 @@ func Open(cfg Config) (*Model, error) {
 		closeHost = c.Close
 	}
 	// The terminal has no escape sequence that reports its font, and a mute
-	// host answers no colour query, so both start from the settings file.
-	// Elsewhere the terminal reports its colours itself.
-	terminal, _ := slate.WindowsTerminalTheme()
+	// host answers no colour query, so both start from the terminal's
+	// settings. Elsewhere the terminal reports its colours itself.
+	term, _ := findTerminal(host.Mute)
+	var terminal slate.Theme
+	if term.Theme != nil {
+		terminal, _ = term.Theme()
+	}
 	if !host.Mute {
 		terminal.Background, terminal.Foreground, terminal.Selection = "", "", ""
-		if os.Getenv("WT_SESSION") == "" {
-			// Another terminal on a machine that has Windows Terminal: the
-			// scheme in that file is not the one on screen.
-			terminal.Accent, terminal.Vars = "", nil
-		}
 	}
 	opts := cfg.Options
 	custom := opts.Theme
 	opts.Theme = terminal
+	if opts.Format == nil {
+		opts.Format, _ = formatOf(paint)
+	}
+	if host.Name != "" && host.Pane != nil {
+		link.SetPlace(host.Name, host.Pane())
+	}
 	ed, err := slate.New(opts)
 	if err != nil {
 		closeHost()
@@ -88,7 +95,7 @@ func Open(cfg Config) (*Model, error) {
 
 	m := newModel(ed, !cfg.Private)
 	m.owned, m.first, m.closeHost, m.mute, m.terminal, m.custom = true, ed, closeHost, host.Mute, terminal, custom
-	m.paint = paint
+	m.paint, m.term, m.host, m.format = paint, term, host.Name, opts.Format
 	if cfg.Title != "" || cfg.Meta != nil {
 		m.Describe(cfg.Title, cfg.Meta)
 	}
@@ -99,15 +106,17 @@ func Open(cfg Config) (*Model, error) {
 // names another.
 func (m *Model) Editor() *slate.Editor { return m.ed }
 
-// themeMsg is the theme read again from Windows Terminal's settings.
+// themeMsg is the theme read again from the terminal's settings.
 type themeMsg slate.Theme
 
 // themeEvery is how often a block in a mute host reads the settings again.
 const themeEvery = 2 * time.Second
 
-func watchTheme() tea.Cmd {
+// watchTheme reads the settings of the model's terminal again after a while.
+func (m *Model) watchTheme() tea.Cmd {
+	read := m.term.Theme
 	return tea.Tick(themeEvery, func(time.Time) tea.Msg {
-		t, _ := slate.WindowsTerminalTheme()
+		t, _ := read()
 		return themeMsg(t)
 	})
 }
@@ -138,7 +147,7 @@ func (m *Model) terminalTheme(msg tea.Msg) (tea.Cmd, bool) {
 			m.terminal = t
 			m.setTheme(t)
 		}
-		return watchTheme(), true
+		return m.watchTheme(), true
 	default:
 		return nil, false
 	}

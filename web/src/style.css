@@ -8,7 +8,7 @@
   --sl-border: color-mix(in srgb, var(--sl-fg) 22%, var(--sl-bg));
   --sl-selection: color-mix(in srgb, var(--sl-accent) 38%, var(--sl-bg));
   --sl-font: "Segoe UI", system-ui, sans-serif;
-  --sl-mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+  --sl-mono: "Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace;
   --sl-size: 15px;
   --sl-syn-keyword: #bb9af7;
   --sl-syn-string: #9ece6a;

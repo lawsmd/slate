@@ -133,7 +133,7 @@ func windowsTerminalTheme(data []byte, profileID string) (Theme, bool) {
 		}
 		if p.Font.Face != "" {
 			// Code is set in the terminal's own font.
-			t.MonoFont = `"` + p.Font.Face + `", "Cascadia Code", Consolas, monospace`
+			t.MonoFont = `"` + p.Font.Face + `", ` + MonoFonts
 		}
 	}
 	return t, t.Background != "" || t.Foreground != "" || t.MonoFont != ""

@@ -66,6 +66,7 @@ func TestLink(t *testing.T) {
 	}
 	defer os.RemoveAll(d)
 	t.Setenv(dirEnv, d)
+	t.Setenv("HERDR_PANE_ID", "w1:p2")
 
 	if all, err := List(); err != nil || len(all) != 0 {
 		t.Fatalf("before any host: %+v, %v", all, err)
@@ -87,6 +88,17 @@ func TestLink(t *testing.T) {
 	if e := all[0]; e.ID != reg.ID() || e.Title != "comment on PROJ-1" || e.Target != "jira" ||
 		e.Meta["ticket"] != "PROJ-1" || e.PID != os.Getpid() {
 		t.Fatalf("entry: %+v", e)
+	}
+	// With nothing said, the listing names the Herdr pane of the environment,
+	// under the old name of the field as well.
+	if e := all[0]; e.Mux != "Herdr" || e.Pane != "w1:p2" || e.HerdrPane != "w1:p2" {
+		t.Fatalf("the place from the environment: %+v", e)
+	}
+	// What the host says wins, and the listing follows at once.
+	SetPlace("tmux", "%3")
+	defer func() { server.placed, server.mux, server.pane = false, "", "" }()
+	if all, err := List(); err != nil || len(all) != 1 || all[0].Mux != "tmux" || all[0].Pane != "%3" || all[0].HerdrPane != "" {
+		t.Fatalf("the place the host set: %+v, %v", all, err)
 	}
 
 	// With one editor open the ID may be left out.

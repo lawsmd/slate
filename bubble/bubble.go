@@ -12,6 +12,7 @@
 package bubble
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,11 +21,20 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/lawsmd/slate"
+	"github.com/lawsmd/slate/graphics"
 	"github.com/lawsmd/slate/link"
 )
 
 // requestCellSize asks the terminal for the pixel size of one cell.
 const requestCellSize = "\x1b[16t"
+
+// requestAttributes asks the terminal for its primary device attributes.
+// Attribute 4 in the answer says that it shows Sixel images. A multiplexer
+// answers for its pane: with 4 only where it passes the image on.
+const (
+	requestAttributes = "\x1b[c"
+	sixelAttribute    = 4
+)
 
 // redrawDelay lets Bubble Tea flush the frame that changed the block's cells
 // before the image is written over them.
@@ -68,12 +78,16 @@ type Model struct {
 	shows      int                // counts calls to Show; a wait on an editor shown before is dropped
 	cellW      int                // the cell size last set, for an editor shown later
 	cellH      int
+	format     func() graphics.Format // the image format of the block's editors; nil leaves each its own
+	notice     string                 // shown in place of the image where the terminal shows none
 
 	// Set by Open, which made the editor and chose the painter.
 	owned     bool          // Close closes the editor Open made and the host's painter
 	first     *slate.Editor // the editor Open made
 	closeHost func()        // closes the painter Open chose
 	mute      bool          // the host answers no colour query
+	term      Terminal      // the terminal whose settings are read; no Theme when none is known
+	host      string        // the name of the host the program runs in, or empty
 	terminal  slate.Theme   // as last read from the terminal's settings
 	reported  slate.Theme   // the colours the terminal itself reported
 	custom    slate.Theme   // the host's own theme, kept on top of the terminal's
@@ -104,8 +118,15 @@ func (m *Model) Describe(title string, meta map[string]string) {
 }
 
 // Through makes the model write the image with p. Call it before the
-// program starts.
-func (m *Model) Through(p Painter) { m.paint = p }
+// program starts. A painter that knows the image format of its screen (see
+// Painter) gives it to the editor.
+func (m *Model) Through(p Painter) {
+	m.paint = p
+	if format, known := formatOf(p); known {
+		m.format = format
+		m.ed.SetFormat(format)
+	}
+}
 
 // Close stops the model's waiting commands. With a detached painter it also
 // removes the image, which would stay behind. It closes the editor only for
@@ -133,6 +154,9 @@ func (m *Model) Init() tea.Cmd {
 	if m.asksTerminal() {
 		cmds = append(cmds, tea.Raw(requestCellSize))
 	}
+	if asksImages(m.paint) {
+		cmds = append(cmds, tea.Raw(requestAttributes))
+	}
 	if m.paint.Changes() != nil {
 		cmds = append(cmds, m.waitOuter())
 	}
@@ -141,11 +165,84 @@ func (m *Model) Init() tea.Cmd {
 	}
 	if m.owned {
 		cmds = append(cmds, tea.RequestBackgroundColor, tea.RequestForegroundColor)
-		if m.mute {
-			cmds = append(cmds, watchTheme())
+		if m.mute && m.term.Theme != nil {
+			cmds = append(cmds, m.watchTheme())
 		}
 	}
 	return tea.Batch(cmds...)
+}
+
+// asksImages reports whether a block asks the terminal what images it shows.
+// The answer is for the screen the default painter writes to. A detached
+// painter writes to another, and a painter that names its format knows what
+// its screen shows. SLATE_FORCE=1 draws whatever the answer.
+func asksImages(p Painter) bool {
+	_, known := formatOf(p)
+	return !known && !p.Detached() && !forced()
+}
+
+// noImage returns the notice for a terminal that answered attrs to
+// requestAttributes, or "" when it shows the images slate draws. host names
+// the multiplexer the program runs in, if any.
+func noImage(attrs []int, host string) string {
+	if slices.Contains(attrs, sixelAttribute) {
+		return ""
+	}
+	where := "This terminal"
+	if host != "" {
+		where = "This " + host + " pane"
+	}
+	return where + " reports that it shows no Sixel images, so slate has nothing to draw with here. " +
+		"Set SLATE_FORCE=1 to draw all the same."
+}
+
+// Notice returns the text the block shows in place of the editor, or "" when
+// the editor is drawn. The block has a notice when the terminal, or the
+// multiplexer's pane, reports that it shows no image slate can draw.
+func (m *Model) Notice() string { return m.notice }
+
+// attributes takes the terminal's answer to requestAttributes.
+func (m *Model) attributes(attrs []int) tea.Cmd {
+	if !asksImages(m.paint) {
+		return nil
+	}
+	notice := noImage(attrs, m.host)
+	if notice == m.notice {
+		return nil
+	}
+	m.notice = notice
+	if notice != "" {
+		m.painted = nil
+		return nil
+	}
+	return m.Redraw()
+}
+
+// wrap breaks text into lines of at most w characters, at spaces where it
+// can.
+func wrap(text string, w int) []string {
+	var lines []string
+	line := ""
+	for _, word := range strings.Fields(text) {
+		for len(word) > w {
+			if line != "" {
+				lines, line = append(lines, line), ""
+			}
+			lines, word = append(lines, word[:w]), word[w:]
+		}
+		switch {
+		case line == "":
+			line = word
+		case len(line)+1+len(word) <= w:
+			line += " " + word
+		default:
+			lines, line = append(lines, line), word
+		}
+	}
+	if line != "" {
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // cellMsg is a cell size from SLATE_CELL or from the painter.
@@ -262,6 +359,9 @@ func (m *Model) EditorOptions(opts slate.Options) slate.Options {
 	at, _ := m.target()
 	opts.Col, opts.Row, opts.Cols, opts.Rows = at.X+1, at.Y+1, m.w, m.h
 	opts.CellWidth, opts.CellHeight = m.cellW, m.cellH
+	if opts.Format == nil {
+		opts.Format = m.format
+	}
 	opts.Theme = m.terminal
 	if m.owned {
 		if m.reported.Background != "" {
@@ -371,13 +471,24 @@ func (m *Model) Contains(x, y int) bool {
 	return x >= m.x && x < m.x+m.w && y >= m.y && y < m.y+m.h
 }
 
-// View returns the blank cells that reserve the block's rectangle.
+// View returns the blank cells that reserve the block's rectangle. A block
+// that cannot be drawn has its notice in them: see Notice.
 func (m *Model) View() string {
 	if m.w < 1 || m.h < 1 {
 		return ""
 	}
-	row := strings.Repeat(" ", m.w)
-	return strings.TrimSuffix(strings.Repeat(row+"\n", m.h), "\n")
+	var text []string
+	if m.notice != "" {
+		text = wrap(m.notice, m.w)
+	}
+	rows := make([]string, m.h)
+	for i := range rows {
+		if i < len(text) {
+			rows[i] = text[i]
+		}
+		rows[i] += strings.Repeat(" ", m.w-len(rows[i]))
+	}
+	return strings.Join(rows, "\n")
 }
 
 // Update handles keys, mouse events, pastes and the model's own messages.
@@ -385,6 +496,12 @@ func (m *Model) View() string {
 func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	if cmd, ok := m.terminalTheme(msg); ok {
 		return cmd
+	}
+	if m.notice != "" {
+		switch msg.(type) {
+		case tea.PasteMsg, tea.KeyPressMsg, tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseMotionMsg, tea.MouseWheelMsg:
+			return nil // the editor is not on screen, and nobody types into it unseen
+		}
 	}
 	switch msg := msg.(type) {
 	case updateMsg:
@@ -445,6 +562,8 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		if m.asksTerminal() {
 			return m.setCell(msg.Width, msg.Height)
 		}
+	case uv.PrimaryDeviceAttributesEvent:
+		return m.attributes(msg)
 	case tea.WindowSizeMsg:
 		m.winW, m.winH = msg.Width, msg.Height
 		if m.paint.Detached() {
@@ -490,6 +609,9 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 func (m *Model) draw(kind Kind) tea.Cmd {
 	if m.covered || m.moving {
 		return nil // Cover(false) or the redraw after the move draws the whole block
+	}
+	if m.notice != "" {
+		return nil // the terminal shows no image; the block's cells hold the notice
 	}
 	if kind != Rows {
 		m.ed.Invalidate()

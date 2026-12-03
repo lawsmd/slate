@@ -64,9 +64,16 @@ type Entry struct {
 	ID     string `json:"id"`
 	Target string `json:"target"`
 	Info
-	PID  int    `json:"pid"`
-	Exe  string `json:"exe"`                  // the host program
-	Pane string `json:"herdr_pane,omitempty"` // the host's Herdr pane, when it runs in one
+	PID int    `json:"pid"`
+	Exe string `json:"exe"` // the host program
+	// Mux is the multiplexer the host program runs in, such as "Herdr" or
+	// "tmux", and Pane is the multiplexer's name for the program's pane.
+	// Both are empty in a plain terminal.
+	Mux  string `json:"mux,omitempty"`
+	Pane string `json:"pane,omitempty"`
+	// HerdrPane is Pane when Mux is "Herdr". It is the older name of the
+	// field, kept for the programs that read it.
+	HerdrPane string `json:"herdr_pane,omitempty"`
 
 	address string
 }
@@ -108,6 +115,34 @@ var server struct {
 	dir  string
 	next int
 	docs map[string]*Registration
+
+	placed    bool // SetPlace was called
+	mux, pane string
+}
+
+// SetPlace says which multiplexer this process runs in and what the
+// multiplexer calls the process's pane, for the listing. Both may be empty.
+// A process that never calls it is listed with its Herdr pane, if the
+// environment names one.
+func SetPlace(mux, pane string) {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	server.placed, server.mux, server.pane = true, mux, pane
+	if server.ln != nil {
+		publish()
+	}
+}
+
+// place returns the multiplexer and pane of this process. The caller holds
+// server.mu.
+func place() (mux, pane string) {
+	if server.placed {
+		return server.mux, server.pane
+	}
+	if id := os.Getenv("HERDR_PANE_ID"); id != "" {
+		return "Herdr", id
+	}
+	return "", ""
 }
 
 // Registration is one editor offered over the link.
@@ -185,11 +220,16 @@ func listingPath(dir string, pid int) string {
 // caller holds server.mu.
 func entries() []Entry {
 	exe, _ := os.Executable()
+	mux, pane := place()
+	herdrPane := ""
+	if mux == "Herdr" {
+		herdrPane = pane
+	}
 	out := make([]Entry, 0, len(server.docs))
 	for _, r := range server.docs {
 		out = append(out, Entry{
 			ID: r.id, Target: r.doc.Target(), Info: r.info,
-			PID: os.Getpid(), Exe: filepath.Base(exe), Pane: os.Getenv("HERDR_PANE_ID"),
+			PID: os.Getpid(), Exe: filepath.Base(exe), Mux: mux, Pane: pane, HerdrPane: herdrPane,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -213,8 +253,8 @@ func publish() error {
 
 // request is one line from a client.
 type request struct {
-	Op  string `json:"op"`
-	ID  string `json:"id,omitempty"`
+	Op    string `json:"op"`
+	ID    string `json:"id,omitempty"`
 	Old   string `json:"old,omitempty"`
 	New   string `json:"new,omitempty"`
 	By    string `json:"by,omitempty"`

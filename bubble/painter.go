@@ -3,6 +3,7 @@ package bubble
 import (
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/lawsmd/slate/graphics"
 	"github.com/lawsmd/slate/herdr"
 )
 
@@ -105,3 +106,22 @@ func (h herdrPainter) Erase(at Rect)              { h.pane.EraseBlank(at.X, at.Y
 func (h herdrPainter) Wiped() <-chan struct{}     { return h.pane.Wiped() }
 func (h herdrPainter) CellSize() (int, int, bool) { return h.pane.CellSize() }
 func (h herdrPainter) Detached() bool             { return true }
+
+// Format is Sixel: the helper writes to a terminal that is known to show it.
+func (h herdrPainter) Format() func() graphics.Format { return graphics.Sixel }
+
+// formatOf returns the image format of the screen the painter writes to. A
+// painter that knows it says so with a method
+//
+//	Format() func() graphics.Format
+//
+// For any other painter known is false and the format is Sixel, until the
+// terminal has said what it shows.
+func formatOf(p Painter) (format func() graphics.Format, known bool) {
+	if f, ok := p.(interface{ Format() func() graphics.Format }); ok {
+		if format = f.Format(); format != nil {
+			return format, true
+		}
+	}
+	return graphics.Sixel, false
+}

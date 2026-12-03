@@ -35,6 +35,11 @@ import (
 // sizeWait is how long Open waits for the helper to report the terminal's size.
 const sizeWait = 2 * time.Second
 
+// ErrUnsupported is the error of Open on a system that has no helper to
+// write to the terminal behind Herdr. A host then draws in the pane itself,
+// and shows what Herdr passes on.
+var ErrUnsupported = errors.New("drawing around Herdr works on Windows only")
+
 // Inside reports whether this process runs in a Herdr pane.
 func Inside() bool { return os.Getenv("HERDR_ENV") != "" && os.Getenv("HERDR_PANE_ID") != "" }
 
@@ -141,12 +146,11 @@ func (p *Pane) Refresh(seq []byte) error { return p.send('K', seq) }
 // it would write the image again in the place the block has left.
 func (p *Pane) Unwatch() error { return p.send('U', nil) }
 
-// CellSize returns the pixel size of one cell of the outer terminal, for a
-// Sixel image. The helper writes to a Windows console, and Windows Terminal,
-// the terminal there that shows Sixel, draws an image on cells of 10 by 20
-// pixels at every font size. Herdr has no call that reports a cell's size,
-// and what a pane answers to CSI 16 t is not the size Sixel is drawn at.
-func (p *Pane) CellSize() (w, h int, ok bool) { return 10, 20, true }
+// CellSize returns the pixel size of one cell of the outer terminal, for the
+// image the helper writes there. Herdr has no call that reports a cell's
+// size, and what a pane answers to CSI 16 t is not the size the outer
+// terminal draws an image at. The answer is the system's own: see outerCell.
+func (p *Pane) CellSize() (w, h int, ok bool) { return outerCell() }
 
 // Wiped signals that Herdr repainted the cells given to Draw and the image
 // is gone from them. The host answers with another Draw.

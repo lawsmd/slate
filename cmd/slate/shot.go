@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lawsmd/slate"
+	"github.com/lawsmd/slate/bubble"
 	"github.com/lawsmd/slate/internal/textfile"
 )
 
@@ -26,7 +27,7 @@ func shot(args []string) error {
 	adf := fs.Bool("adf", false, "print the document as ADF")
 	md := fs.Bool("md", false, "print the document as Markdown")
 	title := fs.Bool("title", false, "show the file's name above the text, as slate FILE does")
-	terminal := fs.Bool("terminal", false, "use the colours and code font of Windows Terminal's settings")
+	terminal := fs.Bool("terminal", false, "use the colours and code font from the settings of the terminal slate runs in")
 	as := fs.String("target", "", "the target to read the file as: markdown, obsidian, jira or text")
 	fs.Parse(args)
 
@@ -50,7 +51,7 @@ func shot(args []string) error {
 	}
 	var theme slate.Theme
 	if *terminal {
-		theme, _ = slate.WindowsTerminalTheme()
+		theme, _ = bubble.TerminalTheme()
 	}
 	start := time.Now()
 	ed, err := slate.New(slate.Options{Markdown: string(doc), Target: target, Name: name, Theme: theme,

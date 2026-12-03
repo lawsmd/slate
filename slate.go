@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/lawsmd/slate/browser"
-	"github.com/lawsmd/slate/sixel"
+	"github.com/lawsmd/slate/graphics"
 )
 
 //go:generate npm --prefix web run build
@@ -134,14 +134,19 @@ type Options struct {
 	// CellWidth and CellHeight are the pixel size of one terminal cell.
 	// The default is 10 by 20.
 	CellWidth, CellHeight int
+	// Format makes the image format that Draw writes. Nil means
+	// graphics.Sixel. SetFormat changes it later.
+	Format func() graphics.Format
 
 	// SteadyCursor shows the cursor without blinking. By default it blinks
 	// while the editor has focus.
 	SteadyCursor bool
 
-	// BrowserPath is the browser executable. Empty means look for Edge,
-	// then Chrome. The editors of a process share one browser, so the path
-	// counts only when it starts that browser.
+	// BrowserPath is the browser executable. Empty means the one that
+	// browser.Find returns: the Chromium browser the environment variable
+	// SLATE_BROWSER names, or else an installed one. The editors of a
+	// process share one browser, so the path counts only when it starts
+	// that browser.
 	BrowserPath string
 }
 
@@ -236,7 +241,7 @@ type Editor struct {
 	shown        []byte // the pixels of the frame last drawn
 	fresh        bool   // a frame since the last Draw showed more than a blink
 	blinkDrawn   bool   // the last Draw sent only a blink
-	enc          sixel.Encoder
+	enc          graphics.Format
 	click        clickState
 
 	// What a new page needs to look like the old one.
@@ -278,6 +283,9 @@ func New(opts Options) (*Editor, error) {
 	if e.rows <= 0 {
 		e.rows = 24
 	}
+	if opts.Format != nil {
+		e.enc = opts.Format()
+	}
 	if e.cellW <= 0 || e.cellH <= 0 {
 		e.cellW, e.cellH = 10, 20
 		if w, h, ok := EnvCellSize(); ok {
@@ -318,6 +326,10 @@ func (e *Editor) open(br *browser.Browser) (*page, error) {
 	return pg, nil
 }
 
+// beforeDocument, when a test sets it, runs on each new page before the
+// editor's document is loaded into it.
+var beforeDocument func(pg *page) error
+
 func (e *Editor) load(pg *page) error {
 	pg.conn.Handle(pg.sess, "Runtime.bindingCalled", func(raw json.RawMessage) { e.fromPage(pg, raw) })
 	pg.conn.Handle(pg.sess, "Inspector.targetCrashed", func(json.RawMessage) {
@@ -351,6 +363,11 @@ func (e *Editor) load(pg *page) error {
 	}
 	if err := e.resize(pg); err != nil {
 		return err
+	}
+	if beforeDocument != nil {
+		if err := beforeDocument(pg); err != nil {
+			return err
+		}
 	}
 	err := pg.conn.Call(pg.sess, "Page.setDocumentContent",
 		map[string]any{"frameId": tree.FrameTree.Frame.ID, "html": pageHTML}, nil)
@@ -429,14 +446,14 @@ func (e *Editor) fromPage(pg *page, raw json.RawMessage) {
 		Payload string `json:"payload"`
 	}
 	var msg struct {
-		Type   string  `json:"type"`
-		ID     int     `json:"id"`
-		Query  string  `json:"query"`
-		Name   string  `json:"name"`
-		Rev    uint64  `json:"rev"`
-		Origin string  `json:"origin"`
-		Head   int     `json:"head"`
-		Doc    *string `json:"doc"`
+		Type    string   `json:"type"`
+		ID      int      `json:"id"`
+		Query   string   `json:"query"`
+		Name    string   `json:"name"`
+		Rev     uint64   `json:"rev"`
+		Origin  string   `json:"origin"`
+		Head    int      `json:"head"`
+		Doc     *string  `json:"doc"`
 		Href    string   `json:"href"`
 		Wiki    bool     `json:"wiki"`
 		Embed   bool     `json:"embed"`

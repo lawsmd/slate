@@ -60,6 +60,12 @@ func dial(socket string) (io.ReadWriteCloser, error) {
 	}
 }
 
+// outerCell is the pixel size of one cell of the outer terminal. The helper
+// writes to a Windows console, and Windows Terminal, the terminal there that
+// shows Sixel, draws an image on cells of 10 by 20 pixels at every font
+// size.
+func outerCell() (w, h int, ok bool) { return 10, 20, true }
+
 func startHelper(socket string) (io.WriteCloser, io.Reader, func(), error) {
 	pid, err := clientProcess(socket)
 	if err != nil {

@@ -70,6 +70,7 @@ type host struct {
 
 	cellW, cellH int    // as reported by the terminal
 	background   string // as reported by the terminal
+	attributes   []int  // the terminal's device attributes; 4 among them means Sixel
 }
 
 // rename gives the file the name the user typed in the title, and tells the
@@ -232,6 +233,8 @@ func (h *host) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		h.cellW, h.cellH = msg.Width, msg.Height
 	case tea.BackgroundColorMsg:
 		h.background = msg.String() // for the trace; the block takes the colour
+	case uv.PrimaryDeviceAttributesEvent:
+		h.attributes = msg // for the trace; the block takes the answer
 	case tea.KeyPressMsg:
 		// SLATE_KEYLOG names a file that gets each key press as the terminal
 		// reported it, for working out why a key does nothing.
@@ -438,6 +441,7 @@ func (h *host) selfTest(p *tea.Program, script string) {
 		trace, _ := json.MarshalIndent(map[string]any{
 			"window": []int{h.w, h.h}, "cell": []int{h.cellW, h.cellH},
 			"background": h.background, "draws": draws, "drawBytes": drawBytes,
+			"attributes": h.attributes, "notice": h.block.Notice(), "format": h.ed.Format(),
 		}, "", "  ")
 		os.WriteFile(path, trace, 0o644)
 	}

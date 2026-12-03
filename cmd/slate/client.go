@@ -41,14 +41,14 @@ func list(args []string) error {
 		return nil
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tTARGET\tHOST\tPANE\tTITLE\tMETA")
+	fmt.Fprintln(w, "ID\tTARGET\tHOST\tMUX\tPANE\tTITLE\tMETA")
 	for _, e := range all {
 		var meta []string
 		for k, v := range e.Meta {
 			meta = append(meta, k+"="+v)
 		}
 		sort.Strings(meta)
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", e.ID, e.Target, e.Exe, e.Pane, e.Title, strings.Join(meta, " "))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.ID, e.Target, e.Exe, e.Mux, e.Pane, e.Title, strings.Join(meta, " "))
 	}
 	return w.Flush()
 }

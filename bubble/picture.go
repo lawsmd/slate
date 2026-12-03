@@ -13,7 +13,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/lawsmd/slate"
-	"github.com/lawsmd/slate/sixel"
+	"github.com/lawsmd/slate/graphics"
 )
 
 // PictureConfig describes the block that OpenPicture makes.
@@ -31,8 +31,8 @@ type PictureConfig struct {
 
 // Picture is a block that shows a still picture, scaled down to fit its
 // cells. It is drawn as the editor's block is: the host shows blank cells
-// where the picture goes and the picture is written over them as a Sixel
-// image. It needs no browser.
+// where the picture goes and the picture is written over them as an image.
+// It needs no browser.
 //
 // A host that scrolls gives Show the place of the whole picture and the part
 // of its window the picture may be drawn in. The block draws the rows and
@@ -49,13 +49,15 @@ type Picture struct {
 	closeHost func()
 	done      chan struct{}
 
-	whole, view  Rect  // as last given to Show, in window cells
-	winW, winH   int   // the host's window in cells
-	cellW, cellH int   // the pixel size of one cell
-	covered      bool  // the host shows something over the block
-	moving       bool  // the host moved the picture; nothing draws before the redraw
-	painted      *Rect // where the painter last wrote the image
-	redraws      int   // counts calls to Redraw; only the newest one draws
+	whole, view  Rect   // as last given to Show, in window cells
+	winW, winH   int    // the host's window in cells
+	cellW, cellH int    // the pixel size of one cell
+	covered      bool   // the host shows something over the block
+	moving       bool   // the host moved the picture; nothing draws before the redraw
+	painted      *Rect  // where the painter last wrote the image
+	host         string // the name of the host the program runs in, or empty
+	notice       string // why the picture is not drawn, where the terminal shows no image
+	redraws      int    // counts calls to Redraw; only the newest one draws
 	draws        int
 	// latest is the number of the newest draw. An older one that is still
 	// encoding when it ends writes nothing.
@@ -63,17 +65,17 @@ type Picture struct {
 
 	mu     sync.Mutex // guards canvas and enc, which draws use off the update loop
 	canvas *image.RGBA
-	enc    sixel.Encoder
+	enc    graphics.Format
 }
 
 // OpenPicture makes a block that shows img, ready for the terminal the host
 // runs in. It finds the painter as Open does, and fails where Open would:
 // under a host that drops the image.
 func OpenPicture(img image.Image, cfg PictureConfig) (*Picture, error) {
-	paint, closeHost := cfg.Painter, func() {}
+	paint, closeHost, host := cfg.Painter, func() {}, Host{}
 	if paint == nil {
 		var err error
-		if paint, _, err = findPainter(); err != nil {
+		if paint, host, err = findPainter(); err != nil {
 			return nil, err
 		}
 		if c, ok := paint.(interface{ Close() }); ok {
@@ -85,9 +87,10 @@ func OpenPicture(img image.Image, cfg PictureConfig) (*Picture, error) {
 	src := image.NewRGBA(image.Rectangle{Max: b.Size()})
 	draw.Draw(src, src.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
 	draw.Draw(src, src.Bounds(), img, b.Min, draw.Over)
+	format, _ := formatOf(paint)
 	return &Picture{
 		src: src, bg: bg, paint: paint, closeHost: closeHost, done: make(chan struct{}),
-		cellW: 10, cellH: 20,
+		cellW: 10, cellH: 20, enc: format(), host: host.Name,
 	}, nil
 }
 
@@ -140,6 +143,9 @@ func (p *Picture) Init() tea.Cmd {
 	}}
 	if p.asksTerminal() {
 		cmds = append(cmds, tea.Raw(requestCellSize))
+	}
+	if asksImages(p.paint) {
+		cmds = append(cmds, tea.Raw(requestAttributes))
 	}
 	if p.paint.Changes() != nil {
 		cmds = append(cmds, p.wait(p.paint.Changes(), picOuter))
@@ -315,6 +321,17 @@ func (p *Picture) Update(msg tea.Msg) tea.Cmd {
 		if p.asksTerminal() {
 			return p.setCell(msg.Width, msg.Height)
 		}
+	case uv.PrimaryDeviceAttributesEvent:
+		if !asksImages(p.paint) {
+			return nil
+		}
+		was := p.notice
+		if p.notice = noImage(msg, p.host); p.notice != "" {
+			p.painted = nil
+			p.latest.Add(1) // a draw still encoding writes nothing
+		} else if was != "" {
+			return p.Redraw()
+		}
 	case tea.WindowSizeMsg:
 		p.winW, p.winH = msg.Width, msg.Height
 		if p.paint.Detached() {
@@ -366,6 +383,9 @@ func (p *Picture) draw() tea.Cmd {
 	if p.covered || p.moving {
 		return nil // Cover(false) or the redraw after the move draws
 	}
+	if p.notice != "" {
+		return nil // the terminal shows no image
+	}
 	at, visible := p.target()
 	if !visible {
 		return nil
@@ -386,6 +406,12 @@ func (p *Picture) draw() tea.Cmd {
 		return nil
 	}
 }
+
+// Notice returns why the picture is not drawn, or "" when it is. A picture
+// has a notice when the terminal, or the multiplexer's pane, reports that it
+// shows no image slate can draw. The host shows the text in the picture's
+// cells if it wants to.
+func (p *Picture) Notice() string { return p.notice }
 
 // Draws returns how many times the picture was written, for diagnostics.
 func (p *Picture) Draws() int { return p.draws }
@@ -412,7 +438,8 @@ func (p *Picture) render(whole, vis, at Rect, cw, ch int) []byte {
 	out = append(out, ';')
 	out = strconv.AppendInt(out, int64(at.X+1), 10)
 	out = append(out, 'H')
-	out = p.enc.Encode(out, p.canvas.Pix[y*p.canvas.Stride+x*4:], p.canvas.Stride, vis.W*cw, vis.H*ch)
+	out = p.enc.Draw(out, p.canvas.Pix[y*p.canvas.Stride+x*4:], p.canvas.Stride, vis.W*cw, vis.H*ch,
+		graphics.Cells{X: at.X, Y: at.Y, W: vis.W, H: vis.H})
 	return append(out, "\x1b8"...)
 }
 

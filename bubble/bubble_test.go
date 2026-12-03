@@ -3,12 +3,15 @@ package bubble
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/lawsmd/slate"
+	"github.com/lawsmd/slate/graphics"
 )
 
 func TestTranslate(t *testing.T) {
@@ -66,20 +69,141 @@ func TestFindPainterInAPlainTerminal(t *testing.T) {
 	}
 }
 
-func TestFindPainterRefusesAHostThatDropsTheImage(t *testing.T) {
-	for env, name := range map[string]string{"TMUX": "tmux", "ZELLIJ": "Zellij"} {
+// tmux and Zellij pass the image or drop it by how they were built and by
+// the terminal behind them. Open starts in both, and the model asks the pane.
+func TestFindPainterStartsInTmuxAndZellij(t *testing.T) {
+	for _, c := range []struct{ env, pane, name string }{
+		{"TMUX", "TMUX_PANE", "tmux"}, {"ZELLIJ", "ZELLIJ_PANE_ID", "Zellij"},
+	} {
 		plainShell(t)
-		t.Setenv(env, "1")
-		_, h, err := findPainter()
-		if !errors.Is(err, ErrNoImage) || h.Name != name || !strings.Contains(err.Error(), name) {
-			t.Errorf("%s: got %q, %v", env, h.Name, err)
+		t.Setenv(c.env, "1")
+		t.Setenv(c.pane, "%7")
+		p, h, err := findPainter()
+		if _, ok := p.(stdout); !ok || h.Name != c.name || err != nil {
+			t.Errorf("%s: got %T, %q, %v", c.env, p, h.Name, err)
+			continue
 		}
-		t.Setenv("SLATE_FORCE", "1")
-		p, _, err := findPainter()
-		if _, ok := p.(stdout); !ok || err != nil {
-			t.Errorf("%s with SLATE_FORCE: got %T, %v", env, p, err)
+		if h.Mute || h.Pane() != "%7" {
+			t.Errorf("%s: mute %v, pane %q", c.env, h.Mute, h.Pane())
 		}
-		t.Setenv(env, "")
+		t.Setenv(c.env, "")
+	}
+}
+
+func TestFindPainterRefusesAHostThatDropsTheImage(t *testing.T) {
+	plainShell(t)
+	Register(Host{
+		Name:   "fake",
+		Detect: func() bool { return true },
+		Open:   func() (Painter, error) { return nil, fmt.Errorf("%w, whatever is behind it", ErrNoImage) },
+	})
+	_, h, err := findPainter()
+	if !errors.Is(err, ErrNoImage) || h.Name != "fake" || !strings.Contains(err.Error(), "inside fake") {
+		t.Errorf("got %q, %v", h.Name, err)
+	}
+	t.Setenv("SLATE_FORCE", "1")
+	p, _, err := findPainter()
+	if _, ok := p.(stdout); !ok || err != nil {
+		t.Errorf("with SLATE_FORCE: got %T, %v", p, err)
+	}
+}
+
+// named stands for a painter that knows the image format of its screen.
+type named struct{ stdout }
+
+func (named) Format() func() graphics.Format { return graphics.Sixel }
+
+func TestBlockShowsANoticeWhereTheTerminalShowsNoImage(t *testing.T) {
+	t.Setenv("SLATE_FORCE", "")
+	m := &Model{paint: stdout{}, host: "tmux", w: 30, h: 5}
+	blank := m.View()
+
+	// VT100 with the advanced video option, as tmux answers without Sixel.
+	m.Update(uv.PrimaryDeviceAttributesEvent{1, 2})
+	if !strings.Contains(m.Notice(), "tmux pane") || !strings.Contains(m.Notice(), "SLATE_FORCE") {
+		t.Fatalf("notice: %q", m.Notice())
+	}
+	rows := strings.Split(m.View(), "\n")
+	if len(rows) != 5 {
+		t.Fatalf("the view has %d rows, want 5", len(rows))
+	}
+	for i, row := range rows {
+		if len(row) != 30 {
+			t.Errorf("row %d is %d wide, want 30: %q", i, len(row), row)
+		}
+	}
+	if !strings.HasPrefix(rows[0], "This tmux pane") {
+		t.Errorf("the first row: %q", rows[0])
+	}
+	if cmd := m.draw(Placed); cmd != nil {
+		t.Error("a block with a notice still draws")
+	}
+	// The editor is not on screen, so it gets no keys. This model has no
+	// editor, and a key that reached it would end the test.
+	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	m.Update(tea.PasteMsg{Content: "pasted"})
+
+	// The answer of a terminal that shows Sixel takes the notice away.
+	if cmd := m.Update(uv.PrimaryDeviceAttributesEvent{62, 4, 22}); cmd == nil || m.Notice() != "" {
+		t.Errorf("after an answer with 4: notice %q, redraw %v", m.Notice(), cmd != nil)
+	}
+	if m.View() != blank {
+		t.Error("the view is not blank again")
+	}
+
+	// The answer is for the host's own terminal. A painter that writes to
+	// another screen, or that names its format, takes no notice of it, and
+	// neither does a block that is told to draw.
+	for name, p := range map[string]Painter{"detached": outside{}, "named": named{}} {
+		m := &Model{paint: p, w: 30, h: 5}
+		m.Update(uv.PrimaryDeviceAttributesEvent{1, 2})
+		if m.Notice() != "" {
+			t.Errorf("a %s painter got the notice %q", name, m.Notice())
+		}
+	}
+	t.Setenv("SLATE_FORCE", "1")
+	m = &Model{paint: stdout{}, w: 30, h: 5}
+	m.Update(uv.PrimaryDeviceAttributesEvent{1, 2})
+	if m.Notice() != "" {
+		t.Errorf("with SLATE_FORCE the block got the notice %q", m.Notice())
+	}
+}
+
+func TestWrap(t *testing.T) {
+	got := strings.Join(wrap("one two three abcdefghij k", 7), "|")
+	if want := "one two|three|abcdefg|hij k"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// fakeTerminal is a terminal with settings to read, found by FAKE_TERM.
+func fakeTerminal(t *testing.T) {
+	saved := append([]Terminal(nil), terminals...)
+	t.Cleanup(func() { terminals = saved })
+	terminals = nil
+	RegisterTerminal(Terminal{
+		Name:   "fake",
+		Detect: func() bool { return os.Getenv("FAKE_TERM") != "" },
+		Theme:  func() (slate.Theme, bool) { return slate.Theme{Accent: "#123456"}, true },
+	})
+}
+
+func TestFindTerminal(t *testing.T) {
+	fakeTerminal(t)
+	t.Setenv("FAKE_TERM", "")
+	if term, ok := findTerminal(false); ok {
+		t.Errorf("found %q with nothing in the environment", term.Name)
+	}
+	// A mute host hides the terminal: one whose settings can be read is taken.
+	if term, ok := findTerminal(true); !ok || term.Name != "fake" {
+		t.Errorf("in a mute host: %q, %v", term.Name, ok)
+	}
+	t.Setenv("FAKE_TERM", "1")
+	if term, ok := findTerminal(false); !ok || term.Name != "fake" {
+		t.Errorf("detected: %q, %v", term.Name, ok)
+	}
+	if theme, ok := TerminalTheme(); !ok || theme.Accent != "#123456" {
+		t.Errorf("TerminalTheme: %+v, %v", theme, ok)
 	}
 }
 
