@@ -27,6 +27,8 @@ export interface RenderConfig {
   table: Style;
   rule: Style;
   mention: Style;
+  /** Wiki links, embeds, tags and block names, in a target that reads them. */
+  wikilink: Style;
 }
 
 export const defaultRender: RenderConfig = {
@@ -40,6 +42,7 @@ export const defaultRender: RenderConfig = {
   table: "block",
   rule: "live",
   mention: "live",
+  wikilink: "live",
 };
 
 export const renderConfig = Facet.define<RenderConfig, RenderConfig>({

@@ -78,6 +78,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--sl-bg)
 #root .sl-link { color: var(--sl-accent); text-decoration: underline; text-underline-offset: 2px; }
 #root .sl-mention { color: var(--sl-accent); background: color-mix(in srgb, var(--sl-accent) 18%, transparent);
   border-radius: 10px; padding: 0 6px; }
+#root .sl-picture { display: inline-block; max-width: 100%; height: auto; vertical-align: top; border-radius: 4px; }
+#root .sl-link.sl-unresolved { color: color-mix(in srgb, var(--sl-accent) 55%, var(--sl-bg)); }
+#root .sl-tag { color: var(--sl-accent); background: color-mix(in srgb, var(--sl-accent) 14%, transparent);
+  border-radius: 10px; padding: 0 6px; font-size: 0.9em; }
+#root .sl-blockid { color: var(--sl-dim); font-size: 0.88em; }
 
 #root .sl-bullet { color: var(--sl-dim); }
 #root .sl-list-num { color: var(--sl-dim); }

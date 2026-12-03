@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { commonmarkLanguage, markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { Compartment, EditorSelection, EditorState, StateField } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, StateField, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, type Command } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { toDoc } from "./doc";
@@ -14,11 +14,14 @@ import { scrollbar } from "./scrollbar";
 import { showSelection } from "./selected";
 import { blocks } from "./blocks";
 import { applyEdit, editMarks, origin, written, writtenText, type Edit } from "./edits";
+import { anchorPos, follow, setFollow } from "./follow";
 import { notifyHost, resolveHost } from "./host";
 import { openLanguagePicker } from "./langpicker";
+import { links, linkSource, refreshLinks, retargetLinks, setChecking, setCompleting } from "./links";
 import { liveField } from "./live";
 import { forget } from "./measure";
 import { mentionSource } from "./mentions";
+import { pictures, retryPictures, setPictures } from "./pictures";
 import { showName, title, titleFocus, titleFocused, titlePaste, titleSelection } from "./title";
 
 const highlight = HighlightStyle.define([
@@ -146,6 +149,7 @@ const view = new EditorView({
       scrollbar,
       EditorView.lineWrapping,
       EditorState.tabSize.of(4),
+      follow,
       keymap.of([...slateKeymap, ...completionKeymap]),
       languageCompartment.of(language(current)),
       lossMarks,
@@ -153,10 +157,12 @@ const view = new EditorView({
       renderCompartment.of(renderConfig.of(defaultRender)),
       trackFocus,
       title,
+      links,
+      pictures,
       liveField,
       closeFence,
       blocks,
-      autocompletion({ override: [mentionSource], icons: false }),
+      autocompletion({ override: [mentionSource, linkSource], icons: false }),
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       editMarks,
       written,
@@ -187,6 +193,14 @@ interface Settings {
   steady?: boolean;
   /** The document's name, shown above the text as a title the user can edit. Empty shows none. */
   name?: string;
+  /** Whether a click on a link tells the host to follow it. Otherwise it places the cursor. */
+  follow?: boolean;
+  /** Whether the host completes a note's name after `[[`. */
+  links?: boolean;
+  /** Whether the host says which wiki links name nothing. */
+  linked?: boolean;
+  /** Whether the host has the pictures the document shows. */
+  assets?: boolean;
 }
 
 /** The host's own render choices, kept so a change of target can rebuild on them. */
@@ -195,12 +209,15 @@ let hostRender: Partial<RenderConfig> = {};
 const api = {
   getMarkdown: (): string => view.state.doc.toString(),
 
-  /** Replaces the document and puts the cursor at `head`. */
-  setMarkdown(markdown: string, head = 0): void {
+  /**
+   * Replaces the document and puts the cursor at `head`. With `opening` set
+   * this is the document the editor starts with, which undo does not take away.
+   */
+  setMarkdown(markdown: string, head = 0, opening = false): void {
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: markdown },
       selection: { anchor: Math.min(head, markdown.length) },
-      annotations: origin.of("host"),
+      annotations: opening ? [origin.of("host"), Transaction.addToHistory.of(false)] : origin.of("host"),
       scrollIntoView: true,
     });
   },
@@ -283,7 +300,31 @@ const api = {
     if (effects.length) view.dispatch({ effects });
     if (settings.steady !== undefined) setSteady(settings.steady);
     if (settings.name !== undefined) showName(view, settings.name);
+    if (settings.follow !== undefined) setFollow(settings.follow);
+    if (settings.links !== undefined) setCompleting(settings.links);
+    if (settings.linked !== undefined) setChecking(view, settings.linked);
+    if (settings.assets !== undefined) setPictures(view, settings.assets);
     view.requestMeasure();
+  },
+
+  /**
+   * Puts the cursor at the place a link names, a heading's text or `^block`,
+   * and scrolls it to the top. Reports whether the document has that place.
+   */
+  reveal(anchor: string): boolean {
+    const pos = anchorPos(view.state, anchor);
+    if (pos < 0) return false;
+    view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 6 }) });
+    return true;
+  },
+
+  /** Rewrites the wiki links to the targets that are keys of `targets`, and returns how many changed. */
+  retarget: (targets: Record<string, string>, by: string): number => retargetLinks(view, targets, by),
+
+  /** Asks the host again which wiki links name nothing, and for the pictures it did not have. */
+  refreshLinks(): void {
+    refreshLinks(view);
+    retryPictures(view);
   },
 
   openLanguagePicker: (): boolean => openLanguagePicker(view),

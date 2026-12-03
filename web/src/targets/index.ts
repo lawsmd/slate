@@ -13,6 +13,7 @@ import { parser as commonmark, type MarkdownExtension } from "@lezer/markdown";
 import type { RenderConfig } from "../config";
 import { jira } from "./jira";
 import { markdown } from "./markdown";
+import { obsidian } from "./obsidian";
 import { text } from "./text";
 
 /** A document and its syntax tree, parsed with a target's syntax. */
@@ -56,7 +57,7 @@ export interface Target {
   importLoss?(body: string): string[];
 }
 
-export const targets: Record<string, Target> = { markdown, jira, text };
+export const targets: Record<string, Target> = { markdown, jira, text, obsidian };
 
 export const defaultTarget = "markdown";
 

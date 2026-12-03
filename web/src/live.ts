@@ -6,8 +6,11 @@ import { Decoration, DecorationSet, EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { calloutPanels, calloutPattern, mentionScheme } from "./syntax";
 import { focusField, renderCompartment, renderConfig } from "./config";
+import { linkTarget, missingChanged, missingLinks } from "./links";
 import { measure } from "./measure";
+import { pictureOf, picturesChanged, pictureURL, PictureWidget } from "./pictures";
 import {
+  AnchorWidget,
   BulletWidget,
   CalloutWidget,
   CheckboxWidget,
@@ -21,6 +24,7 @@ const hidden = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const rule = Decoration.replace({ widget: new RuleWidget() });
 const tab = Decoration.mark({ class: "sl-tab" });
+const anchorMark = Decoration.replace({ widget: new AnchorWidget() });
 const hangWidgets = { bullet: new BulletWidget(), check: new CheckboxWidget(false) };
 
 /** Puts text in a measuring line as a hanging line shows it: each tab in a box of its own. */
@@ -37,12 +41,16 @@ function fillText(el: HTMLElement, s: string): void {
   }
 }
 
+/** The alias of an embed that gives a picture's size: a width, or a width and a height. */
+export const embedSize = /^\s*\d+(?:x\d+)?\s*$/;
+
 function build(state: EditorState): DecorationSet {
   const cfg = state.facet(renderConfig);
   const focused = state.field(focusField);
   const doc = state.doc;
   const tree = ensureSyntaxTree(state, doc.length, 200) ?? syntaxTree(state);
   const ranges = state.selection.ranges;
+  const missing = missingLinks(state);
   const out: Range<Decoration>[] = [];
 
   /** Whether a cursor or selection reaches into [from, to]. */
@@ -165,11 +173,69 @@ function build(state: EditorState): DecorationSet {
         case "Autolink":
           if (cfg.link !== "raw") mark(node.from, node.to, "sl-link");
           return false;
+        case "Image": {
+          // The picture of a file beside the document shows after the image.
+          const picture = pictureOf(state, node.node);
+          const url = picture && pictureURL(picture.name);
+          if (url) out.push(Decoration.widget({ widget: new PictureWidget(url), side: 1 }).range(node.to));
+          return;
+        }
         case "URL":
           if (cfg.link !== "raw" && node.parent?.name !== "Link" && node.parent?.name !== "Image") {
             mark(node.from, node.to, "sl-link");
           }
           return;
+
+        case "WikiLink":
+        case "WikiEmbed": {
+          if (cfg.wikilink === "raw") return false;
+          const marks = node.getChildren("WikiMark");
+          const anchor = node.getChild("WikiAnchor");
+          // An embed's alias may be a picture's width, as in `![[map.png|300]]`.
+          const second = node.getChild("WikiAlias");
+          const sized = node.name === "WikiEmbed" && second !== null && embedSize.test(text(second));
+          const alias = sized ? null : second;
+          const open = marks[0];
+          // What the link shows: its alias, or the note and the place in it.
+          const shown = alias ?? { from: open.to, to: (anchor ?? node.getChild("WikiTarget"))!.to };
+          const named = node.getChild("WikiTarget");
+          const dead = named !== null && missing.has(linkTarget(text(named)));
+          // A picture the host sent stands for its embed, and shows after
+          // the embed while the cursor is in it.
+          const picture = pictureOf(state, node.node);
+          const url = picture && pictureURL(picture.name);
+          if (picture && url) {
+            const widget = new PictureWidget(url, picture.width, picture.height);
+            if (!touches(node.from, node.to)) {
+              out.push(Decoration.replace({ widget }).range(node.from, node.to));
+              return false;
+            }
+            out.push(Decoration.widget({ widget, side: 1 }).range(node.to));
+          }
+          mark(shown.from, shown.to, dead ? "sl-link sl-unresolved" : "sl-link");
+          if (touches(node.from, node.to)) {
+            mark(node.from, shown.from, "sl-dim");
+            mark(shown.to, node.to, "sl-dim");
+            return false;
+          }
+          hide(node.from, shown.from);
+          hide(shown.to, node.to);
+          if (!alias && anchor) {
+            // As Obsidian shows it: "Note > Heading", and a heading of the same note alone.
+            for (let pos = anchor.from; pos < anchor.to; pos++) {
+              if (doc.sliceString(pos, pos + 1) !== "#") continue;
+              if (pos === shown.from) hide(pos, pos + 1);
+              else out.push(anchorMark.range(pos, pos + 1));
+            }
+          }
+          return false;
+        }
+        case "Tag":
+          if (cfg.wikilink !== "raw") mark(node.from, node.to, "sl-tag");
+          return false;
+        case "BlockId":
+          if (cfg.wikilink !== "raw") mark(node.from, node.to, "sl-blockid");
+          return false;
 
         case "ListItem": {
           if (cfg.list === "raw") return;
@@ -317,7 +383,13 @@ function build(state: EditorState): DecorationSet {
           const first = doc.lineAt(node.from);
           const last = doc.lineAt(node.to);
           if (node.parent?.name === "Document" && !touches(first.from, last.to)) {
-            const widget = new TableWidget(doc.sliceString(first.from, last.to));
+            let wiki = false;
+            if (cfg.wikilink !== "raw") {
+              tree.iterate({ from: node.from, to: node.to, enter: (n) => void (wiki ||= /^Wiki(Link|Embed)$/.test(n.name)) });
+            }
+            const source = doc.sliceString(first.from, last.to);
+            const dead = wiki ? [...missing].filter((target) => source.includes(target)) : [];
+            const widget = new TableWidget(source, wiki, dead);
             out.push(Decoration.replace({ widget, block: true }).range(first.from, last.to));
           } else {
             for (let n = first.number; n <= last.number; n++) line(doc.line(n).from, "sl-table-raw");
@@ -347,6 +419,8 @@ export const liveField = StateField.define<DecorationSet>({
       tr.docChanged ||
       tr.selection !== undefined ||
       tr.reconfigured ||
+      missingChanged(tr) ||
+      picturesChanged(tr) ||
       tr.startState.field(focusField) !== tr.state.field(focusField) ||
       syntaxTree(tr.startState) !== syntaxTree(tr.state);
     return changed ? build(tr.state) : value;

@@ -12,6 +12,7 @@ package slate
 import (
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,9 @@ type Render struct {
 	Table    Style `json:"table,omitempty"`
 	Rule     Style `json:"rule,omitempty"`
 	Mention  Style `json:"mention,omitempty"`
+	// WikiLink is for the "obsidian" target's links, embeds, tags and block
+	// names.
+	WikiLink Style `json:"wikilink,omitempty"`
 }
 
 // Mention is one user offered when "@" is typed.
@@ -72,16 +76,24 @@ type Mention struct {
 	Name string `json:"name"` // the display name
 }
 
+// Link is one note or file offered when "[[" is typed.
+type Link struct {
+	Text   string `json:"text"`             // what goes between the brackets
+	Name   string `json:"name"`             // what the list shows
+	Detail string `json:"detail,omitempty"` // shown beside the name, such as the note's folder
+}
+
 // Options configures New. The zero value is an 80 by 24 cell block with the
 // default theme.
 type Options struct {
 	// Markdown is the initial document.
 	Markdown string
 	// Target names where the document goes when it is done: "markdown",
-	// the default, "jira", or "text". The target sets the syntax the editor
-	// accepts and draws, marks what it cannot carry, and makes the Export.
-	// A "text" document is plain text: nothing in it is read as Markdown.
-	// See web/src/targets.
+	// the default, "jira", "obsidian" or "text". The target sets the syntax
+	// the editor accepts and draws, marks what it cannot carry, and makes
+	// the Export. An "obsidian" document is Markdown with Obsidian's wiki
+	// links, embeds, tags and block names. A "text" document is plain text:
+	// nothing in it is read as Markdown. See web/src/targets.
 	Target string
 	// Name is the document's name. The editor shows it above the text as a
 	// title, as Obsidian shows a note's file name, and the user can edit it
@@ -92,6 +104,29 @@ type Options struct {
 	// Mentions searches users for the text typed after "@". Nil turns
 	// mention completion off.
 	Mentions func(ctx context.Context, query string) ([]Mention, error)
+	// Follow makes a click on a link, and alt+enter with the cursor in one,
+	// report Followed in place of moving the cursor. The host opens what the
+	// link names. The arrow keys still take the cursor into a link.
+	Follow bool
+	// Links searches notes for the text typed after "[[" and completes the
+	// link from the choice. embed is set after "![[", where a picture or
+	// another file is as likely as a note. Nil turns the completion off.
+	Links func(ctx context.Context, query string, embed bool) ([]Link, error)
+	// Linked reports whether a wiki link's target names something. The
+	// target is the text before any "#" or "|", such as "Note" or
+	// "folder/Note". A link whose target names nothing is drawn dimmed, as
+	// Obsidian draws it. Nil draws every link alike. See RefreshLinks.
+	Linked func(target string) bool
+	// Assets returns a picture the document shows: an embed such as
+	// "![[map.png]]" in the "obsidian" target, or in any target an image
+	// with a relative path such as "![map](map.png)". name is the embed's
+	// target or the image's path. maxWidth is the widest the editor can
+	// show the picture, in pixels. The host does well to scale a larger
+	// picture down to it, since the editor keeps what it is sent. mime is
+	// the picture's type, such as "image/png". With an error the embed
+	// stays a link. Nil shows no pictures. The editor fetches no picture
+	// itself, and none from the web.
+	Assets func(ctx context.Context, name string, maxWidth int) (mime string, data []byte, err error)
 
 	// Col and Row are the terminal cell of the block's top-left corner,
 	// counted from 1. Cols and Rows are its size in cells.
@@ -111,8 +146,22 @@ type Options struct {
 }
 
 // Event is something an editor reports through Events: Changed, Named,
-// Restarted or Failed.
+// Followed, Restarted or Failed.
 type Event interface{ event() }
+
+// Followed says the user clicked a link, or pressed alt+enter with the
+// cursor in one. It is reported only with Options.Follow. The editor opens
+// nothing: the host does.
+type Followed struct {
+	// Href is what the link names. For a wiki link it is the text before
+	// the divider, such as "Note", "Note#Heading" or "#Heading". For any
+	// other link it is the URL as written.
+	Href string
+	// Wiki says the link is a wiki link: Href names a note or a file.
+	Wiki bool
+	// Embed says the link is an embed or an image.
+	Embed bool
+}
 
 // Named says the user edited the title to Name, which is never empty. The
 // editor still holds the old name. The host renames what the name stands
@@ -146,6 +195,7 @@ type Failed struct {
 
 func (Changed) event()   {}
 func (Named) event()     {}
+func (Followed) event()  {}
 func (Restarted) event() {}
 func (Failed) event()    {}
 
@@ -326,6 +376,18 @@ func (e *Editor) load(pg *page) error {
 	if e.name != "" {
 		settings["name"] = e.name
 	}
+	if e.opts.Follow {
+		settings["follow"] = true
+	}
+	if e.opts.Links != nil {
+		settings["links"] = true
+	}
+	if e.opts.Linked != nil {
+		settings["linked"] = true
+	}
+	if e.opts.Assets != nil {
+		settings["assets"] = true
+	}
 	doc, head, focus := e.doc, e.head, e.focus
 	e.loading, e.revBase = true, e.rev
 	e.mu.Unlock()
@@ -339,7 +401,7 @@ func (e *Editor) load(pg *page) error {
 		return err
 	}
 	if doc != "" {
-		if err := e.eval(pg, nil, "slate.setMarkdown", doc, head); err != nil {
+		if err := e.eval(pg, nil, "slate.setMarkdown", doc, head, true); err != nil {
 			return err
 		}
 	}
@@ -375,6 +437,11 @@ func (e *Editor) fromPage(pg *page, raw json.RawMessage) {
 		Origin string  `json:"origin"`
 		Head   int     `json:"head"`
 		Doc    *string `json:"doc"`
+		Href    string   `json:"href"`
+		Wiki    bool     `json:"wiki"`
+		Embed   bool     `json:"embed"`
+		Targets []string `json:"targets"`
+		Width   int      `json:"width"`
 	}
 	if json.Unmarshal(raw, &call) != nil || json.Unmarshal([]byte(call.Payload), &msg) != nil {
 		return
@@ -400,9 +467,19 @@ func (e *Editor) fromPage(pg *page, raw json.RawMessage) {
 		}
 	case "mentions":
 		go e.answerMentions(pg, msg.ID, msg.Query)
+	case "links":
+		go e.answerLinks(pg, msg.ID, msg.Query, msg.Embed)
+	case "linked":
+		go e.answerLinked(pg, msg.ID, msg.Targets)
+	case "asset":
+		go e.answerAsset(pg, msg.ID, msg.Name, msg.Width)
 	case "name":
 		if msg.Name != "" {
 			e.emit(Named{Name: msg.Name})
+		}
+	case "follow":
+		if msg.Href != "" {
+			e.emit(Followed{Href: msg.Href, Wiki: msg.Wiki, Embed: msg.Embed})
 		}
 	}
 }
@@ -418,6 +495,48 @@ func (e *Editor) answerMentions(pg *page, id int, query string) {
 	}
 	e.touched.Store(true)
 	e.eval(pg, nil, "slate.resolve", id, users)
+}
+
+func (e *Editor) answerLinks(pg *page, id int, query string, embed bool) {
+	found := []Link{}
+	if e.opts.Links != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		if links, err := e.opts.Links(ctx, query, embed); err == nil && links != nil {
+			found = links
+		}
+	}
+	e.touched.Store(true)
+	e.eval(pg, nil, "slate.resolve", id, found)
+}
+
+// answerAsset sends the page a picture, or null when the host has none.
+func (e *Editor) answerAsset(pg *page, id int, name string, width int) {
+	var picture any
+	if e.opts.Assets != nil && name != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		mime, data, err := e.opts.Assets(ctx, name, width)
+		if err == nil && len(data) > 0 && strings.HasPrefix(mime, "image/") {
+			picture = map[string]string{"mime": mime, "data": base64.StdEncoding.EncodeToString(data)}
+		}
+	}
+	e.touched.Store(true)
+	e.eval(pg, nil, "slate.resolve", id, picture)
+}
+
+// answerLinked tells the page which of the targets name nothing.
+func (e *Editor) answerLinked(pg *page, id int, targets []string) {
+	missing := []string{}
+	if e.opts.Linked != nil {
+		for _, t := range targets {
+			if !e.opts.Linked(t) {
+				missing = append(missing, t)
+			}
+		}
+	}
+	e.touched.Store(true)
+	e.eval(pg, nil, "slate.resolve", id, missing)
 }
 
 // emit tells the watchers of an event and queues it for the host. A host
@@ -445,7 +564,7 @@ func (e *Editor) emit(ev Event) {
 	}
 }
 
-// Events delivers what the editor reports: Changed, Named, Restarted and Failed. A
+// Events delivers what the editor reports: Changed, Named, Followed, Restarted and Failed. A
 // host need not read it. The channel holds the newest 64 events.
 func (e *Editor) Events() <-chan Event { return e.events }
 
@@ -788,6 +907,33 @@ func (e *Editor) SetName(name string) {
 	e.post("SetName", func(pg *page) error {
 		return e.eval(pg, nil, "slate.configure", map[string]any{"name": name})
 	})
+}
+
+// Retarget rewrites the wiki links whose target is a key of targets to name
+// the key's value, as a host does when a note is renamed. A target is the
+// text before any "#" and "|". A link's alias and the place it names in the
+// note stay. The change is one undo step, and origin names its writer in
+// the Changed event. Retarget returns how many links it changed.
+func (e *Editor) Retarget(ctx context.Context, targets map[string]string, origin string) (int, error) {
+	return get[int](ctx, e, "slate.retarget", targets, origin)
+}
+
+// RefreshLinks asks Options.Linked about the document's links again, and
+// Options.Assets for the pictures it did not have. A host calls it when a
+// file is made, renamed or deleted, which changes the links that name
+// something.
+func (e *Editor) RefreshLinks() {
+	e.post("RefreshLinks", func(pg *page) error {
+		return e.eval(pg, nil, "slate.refreshLinks")
+	})
+}
+
+// Reveal puts the cursor at the place a link names and scrolls it to the top
+// of the block. anchor is a heading's text, or "^id" for the line that ends
+// in that block name: what follows the "#" in Followed.Href. found is false
+// when the document has no such place.
+func (e *Editor) Reveal(ctx context.Context, anchor string) (found bool, err error) {
+	return get[bool](ctx, e, "slate.reveal", anchor)
 }
 
 // Tree returns the document's syntax tree as JSON, for a host that writes
