@@ -35,7 +35,7 @@ defer slate.Shutdown()  // with Warm: stops the browser at exit
 
 block, err := bubble.Open(bubble.Config{
     Options: slate.Options{
-        Target:   "jira",        // or "markdown", or "text"
+        Target:   "jira",        // or "markdown", "obsidian", or "text"
         Markdown: draft,         // the initial text
         Mentions: searchUsers,   // optional: func(ctx, query) ([]slate.Mention, error)
     },
@@ -124,9 +124,9 @@ Paste is the terminal's: `ctrl+v` makes the terminal send the clipboard as a
 ## Popups over the block
 
 When the host draws anything over the block's cells (a dialog, a menu, a help screen),
-call `block.Cover(true)` and return its command. The block then stops drawing, and the
-host's text stays visible. Call `block.Cover(false)` when the popup closes; the block
-draws itself again.
+call `block.Cover(true)` and return its command. The block then stops drawing and takes
+its image off the screen, so the host's text shows on blank cells. Call
+`block.Cover(false)` when the popup closes; the block draws itself again.
 
 ## Reading the text, drafts and sending
 
@@ -175,6 +175,44 @@ underlines those stretches with a wavy line.
 `slate.Mention{ID, Name}`; for Jira, `ID` is the account ID. The editor stores a mention
 as `[@Name](mention:accountId)` and the Jira export writes a `mention` node.
 
+## Links
+
+With `Options.Follow`, a click on a link and `alt+enter` with the cursor in one report
+`slate.Followed` through `ed.Events()`, and the click leaves the cursor where it was. The
+editor opens nothing itself. `Followed.Href` is the URL of a Markdown link, or for a wiki
+link (`Wiki` set) the text before the divider, such as `Note#Heading`. `Embed` is set for
+an embed or an image. The arrow keys still take the cursor into a link to edit it.
+
+`ed.Reveal(ctx, anchor)` puts the cursor at a heading, or at the line that ends in
+`^id` for the anchor `^id`, and scrolls it to the top of the block. It returns false when
+the document has no such place.
+
+The `obsidian` target has three more options for a host that knows where the notes are:
+
+- `Options.Links` is called with the text typed after `[[`, and after `![[` with `embed`
+  set. Return the choices as `slate.Link{Text, Name, Detail}`: `Name` and `Detail` show
+  in the list, and `Text` is written between the brackets.
+- `Options.Linked` is called with a link's target and says whether it names anything. A
+  link to nothing is drawn dimmed. Call `ed.RefreshLinks()` when a file is made, renamed
+  or deleted, and the editor asks again.
+- `ed.Retarget(ctx, targets, origin)` rewrites the links whose target is a key of
+  `targets` to its value, as one undo step, and returns how many it changed. A host
+  calls it after it renames a note.
+
+Package `obsidian` has what these need for a vault on disk: `Vault.Resolve`,
+`Vault.Search`, `Vault.LinkTo` and `Vault.Rename`. `obsidian/tui/app.go` puts them
+together.
+
+## Pictures in a document
+
+`Options.Assets` is called for each picture the document names: an embed such as
+`![[map.png]]` in the `obsidian` target, and in any target an image with a relative path
+such as `![map](map.png)`. It gets the name and the widest the editor can show the
+picture, in pixels, and returns the picture's type and bytes. The editor keeps what it
+is sent, so scale a large picture down to that width: `obsidian.Picture` does, and
+`obsidian.Pictures` keeps what it made. With an error the embed stays a link. The editor
+fetches no picture itself, and none from the web.
+
 ## The link
 
 Every block is listed for other programs of the same user, so that a language model in
@@ -203,7 +241,24 @@ Each `bubble.Open` makes an independent editor, and all editors of a process sha
 browser. One block on screen at a time is tested, including inside Herdr. Two blocks
 visible at once inside Herdr are not tested: each would start its own helper process
 writing to the same console. Close a block before opening the next, or keep one block
-and swap its text with `SetMarkdown`.
+and give it several editors.
+
+## One block, several editors
+
+A host with tabs keeps one block and an editor for each tab:
+
+```go
+ed, err := block.NewEditor(slate.Options{Markdown: text, Target: "obsidian"})
+cmd := block.Show(ed) // the block draws ed and sends it the keys from now on
+```
+
+`NewEditor` makes an editor with the block's size, cell size and colours. It takes about
+0.3 s, so a host calls `block.EditorOptions(opts)` in `Update` and `slate.New` with the
+result in a command. `Show` returns a command like the block's other calls. The editor
+shown before keeps its text, cursor and undo history, and `Show` brings it back. Call
+`Focus(false)` on an editor when it is hidden, which stops its cursor from blinking, and
+close each editor from `NewEditor` yourself: `block.Close()` closes only the one `Open`
+made. One painter, and inside Herdr one helper process, serves every editor.
 
 ## Still pictures
 

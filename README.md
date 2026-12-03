@@ -66,6 +66,7 @@ show that the image is on screen, so judge the feel with `-manual`.
 ```
 go install ./cmd/slate           # puts slate on the PATH, in Go's bin directory
 slate file.md                    # edit a file; ctrl+s saves, ctrl+q quits
+slate path/to/vault              # open an Obsidian vault, starting with the note search
 slate comment -o out.json        # write a comment; ctrl+s writes it as ADF
 slate shot -o out.png file.md    # render to a PNG without a terminal
 ```
@@ -83,7 +84,7 @@ click on it, or arrow up from the first line, puts the cursor there. Enter, arro
 leaving the title renames the file in its directory and keeps its extension. Escape keeps
 the old name. slate refuses a name another file has and a name a file cannot have, and
 says why in the status line. The rename changes the one file: links to it in other notes
-stay as they were.
+stay as they were, except in an Obsidian vault (see "Obsidian vaults").
 
 A save writes the text as typed, with the line endings the file had and its byte-order
 mark if it had one. slate refuses to open a file that is not UTF-8, because a save would
@@ -106,6 +107,64 @@ prepend_rules = [
 
 With `SLATE_KEYLOG` set to a file path, `slate` writes there each key press as the
 terminal reported it.
+
+## Obsidian vaults
+
+A vault is a folder that holds a `.obsidian` folder. `slate FILE` on a note anywhere in a
+vault opens the vault's app in place of the single-file editor, and `slate FOLDER` on a
+vault's folder opens the app with the note search. `SLATE_VAULT=0` turns this off, and a
+note then opens alone.
+
+The app shows a row of tabs above the editor. Each tab is one note, with its own undo
+history, cursor and scroll position. The note is read with the `obsidian` target (see
+"Targets").
+
+A click on a link, or `alt+enter` with the cursor in one, opens the note it names in a
+tab, or shows the tab that already has it, and goes to the heading or block the link
+names. slate finds the note as Obsidian does: by its name anywhere in the vault, or by
+its path. A link to a note the vault lacks is drawn dimmed. Following it starts that note
+where the vault's settings put new notes, and the first `ctrl+s` makes the file. A link
+to a picture or another file opens it in the system's program for it. A web link opens in
+the browser.
+
+Typing `[[` lists the vault's notes, narrowed by what is typed after it, and `enter`
+writes the shortest link to the chosen one. After `![[` the list holds pictures and other
+files too.
+
+An embedded picture such as `![[map.png]]` shows in the text, scaled to the pane, and
+`![[map.png|300]]` shows it 300 pixels wide. slate reads PNG, JPEG, GIF, WebP and BMP
+files. The embed's text shows again while the cursor is in it.
+
+Renaming a note through its title also rewrites the links to it in the vault's other
+notes when the vault's `alwaysUpdateLinks` setting is on ("Automatically update internal
+links" in Obsidian). When it is off, the status line offers `alt+u` to do so. A note open
+in a tab changes in its editor, where one undo takes the change back, and is saved again
+if it had no unsaved changes. Every other note is rewritten on disk, with its line
+endings kept. A note that changed on disk in the meantime is left alone and named in the
+status line.
+
+| Key | Action |
+| --- | --- |
+| `ctrl+s` | save the note |
+| `ctrl+o` | open a note by name, or start one with a name no note has |
+| `ctrl+w` | close the tab; asks first when the note has unsaved changes |
+| `ctrl+pgdn`, `ctrl+pgup` | next and previous tab |
+| `alt+1` to `alt+9` | go to a tab by its place |
+| `alt+enter` | follow the link the cursor is in |
+| `ctrl+q` | quit; asks first when a note has unsaved changes |
+| `f1` | list the keys |
+
+With the mouse: a click on a tab shows it, a click on its `×` or a middle click closes it,
+a drag moves it, and the wheel scrolls a row of tabs too wide for the pane. A note with
+unsaved changes shows `●` in place of the `×`, and the mark under the mouse is drawn red.
+
+`slate ls` lists every open tab, so `slate read` and `slate edit` work on any of them
+from another program.
+
+The app has no back and forward, does not reopen the tabs of the last session, and does
+not reload a note that changed on disk while it was open. An embedded note
+(`![[Note]]`) stays a link. Each open tab is a page in the headless browser and takes
+about 40 MB of memory.
 
 ## Using slate from a host
 
@@ -293,11 +352,19 @@ export parse with the same extensions.
 | `markdown` (default) | the Markdown text, `text/markdown` |
 | `jira` | Atlassian Document Format, `application/json` |
 | `text` | the text, `text/plain` |
+| `obsidian` | the Markdown text, `text/markdown` |
 
 `markdown` is GitHub-flavoured Markdown with front matter: a YAML block between `---`
 lines at the very start of the document is one `Frontmatter` node, shown as typed in the
-code font. Obsidian's wikilinks, embeds and tags have no special drawing yet. They are
-shown and saved as typed.
+code font.
+
+`obsidian` is `markdown` with Obsidian's additions. A wiki link (`[[Note]]`,
+`[[Note|alias]]`, `[[Note#Heading]]`, `[[Note#^block]]`, `[[#Heading]]`) is drawn as a
+link that shows its alias, or the note and the place in it as `Note > Heading`. An embed
+(`![[file]]`) is drawn the same way, a `#tag` as a tag, and a block name (`^id` at the end
+of a line) dimmed. The brackets show while the cursor is in the link. The text is saved
+as typed. `Render.WikiLink: "raw"` turns the drawing off. What a link opens is the
+host's business: see "Links" in `EMBEDDING.md`.
 
 `text` is plain text. The editor reads none of it as Markdown, the Markdown keys do
 nothing, and `ed.Tree` returns an empty tree.
@@ -345,6 +412,11 @@ slate watch [ID]                           # one line per change
 `ID` may be left out while one editor is open. `edit` replaces text that occurs exactly
 once, and without `-old` adds the new text at the end. The edit shows in the editor at
 once, highlighted, and one undo removes it.
+
+`slate guide` prints the steps a language model follows to write in an open document:
+how to pick the editor, where to put the text, and what to do when an edit is refused. A
+machine's instructions for its models need only say that slate exists and name that
+command.
 
 - `-new-file` and `-old-file` read the text from a file, or from standard input when
   given `-`. Use them for Markdown with quotes or backticks, and for text longer than a
@@ -417,16 +489,19 @@ attachments (`web/src/targets/jira-import.ts`).
 | `wt.go` | colours and font from Windows Terminal's settings |
 | `browser/` | finds and starts Edge, DevTools protocol over a pipe |
 | `sixel/` | colour quantiser and Sixel encoder |
-| `bubble/` | Bubble Tea v2 adapter: `Open`, the block, its painters, and `OpenPicture` for a still picture |
+| `bubble/` | Bubble Tea v2 adapter: `Open`, the block, its painters, `Show` for several editors in one block, and `OpenPicture` for a still picture |
 | `examples/embed/` | a small host with a comment box in a panel |
 | `EMBEDDING.md` | how to put a block in another program |
 | `link/` | reading and editing open editors from another program |
+| `obsidian/` | an Obsidian vault on disk: finding it, resolving a link, searching notes, scaling a picture, rewriting links after a rename |
+| `obsidian/tui/` | the vault's app: notes in tabs, started by `slate FILE` for a note in a vault |
+| `internal/textfile/` | reading, saving and renaming a text file with its line endings kept |
 | `herdr/` | draws from inside a Herdr pane (Windows) |
 | `term/` | raw terminal access, used by the bench |
 | `web/` | the editor page: CodeMirror 6, live preview |
 | `web/src/targets/` | one file per downstream format |
 | `web/dist/index.html` | the built page, embedded in the Go package |
-| `cmd/slate/` | the `slate` command: the file editor, a demo comment box, and the `ls`, `read`, `edit` and `watch` commands |
+| `cmd/slate/` | the `slate` command: the file editor, the start of the vault's app, a demo comment box, and the `ls`, `read`, `edit` and `watch` commands |
 | `cmd/slate-bench/` | latency test |
 | `cmd/slate-probe/` | experiments for drawing under a multiplexer |
 
