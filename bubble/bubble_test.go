@@ -2,6 +2,7 @@ package bubble
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestTranslate(t *testing.T) {
 			slate.Key{Name: "Backspace", Mod: slate.Ctrl}, "", true},
 		{"the shell's delete-word key", tea.KeyPressMsg{Code: 'w', Mod: tea.ModCtrl},
 			slate.Key{Name: "Backspace", Mod: slate.Ctrl}, "", true},
-		{"composed input", tea.KeyPressMsg{Text: "日本"}, slate.Key{}, "日本", false},
+		{"composed input", tea.KeyPressMsg{Text: "æ—¥æœ¬"}, slate.Key{}, "æ—¥æœ¬", false},
 		{"a key with no use", tea.KeyPressMsg{Code: tea.KeyF13}, slate.Key{}, "", false},
 	} {
 		key, text, ok := translate(c.in)
@@ -184,5 +185,44 @@ func TestMovedBlockDrawsNothingBeforeItsRedraw(t *testing.T) {
 		if cmd := m.draw(kind); cmd != nil || len(rec.at) != 0 {
 			t.Fatalf("draw of kind %d went on during a move", kind)
 		}
+	}
+}
+
+// outer is a painter that draws outside the host's own terminal, as the one
+// for Herdr does.
+type outer struct {
+	recorder
+	erased []Rect
+}
+
+func (o *outer) Detached() bool { return true }
+func (o *outer) Erase(r Rect)   { o.erased = append(o.erased, r) }
+
+func TestCoverRemovesADetachedImage(t *testing.T) {
+	rec := &outer{}
+	at := Rect{X: 3, Y: 2, W: 40, H: 10}
+	m := &Model{paint: rec, painted: &at}
+	cmd := m.Cover(true)
+	if cmd == nil || m.painted != nil {
+		t.Fatalf("a covered block kept its image: command %v, painted %v", cmd != nil, m.painted)
+	}
+	m.Update(cmd())
+	if len(rec.erased) != 1 || rec.erased[0] != at {
+		t.Fatalf("erased %+v, want %+v", rec.erased, at)
+	}
+	// In the host's own terminal the screen is cleared, and drawn again
+	// without the image.
+	own := &recorder{}
+	m = &Model{paint: own, painted: &at}
+	cmd = m.Cover(true)
+	if cmd == nil || m.painted != nil {
+		t.Fatalf("a block in the host's terminal: command %v, painted %v", cmd != nil, m.painted)
+	}
+	if got := fmt.Sprintf("%T", cmd()); !strings.Contains(got, "clearScreen") || len(own.at) != 0 {
+		t.Fatalf("the cover asked for %s and drew %d times", got, len(own.at))
+	}
+	// A block that shows no image has nothing to remove.
+	if cmd := (&Model{paint: own}).Cover(true); cmd != nil {
+		t.Fatal("a block with no image asked for something")
 	}
 }

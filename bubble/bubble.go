@@ -39,7 +39,7 @@ const eraseDelay = 150 * time.Millisecond
 const settleDelay = 250 * time.Millisecond
 
 type (
-	updateMsg struct{}
+	updateMsg int // the count of Show calls when the wait began
 	redrawMsg int
 	wipedMsg  struct{}
 	againMsg  struct{}
@@ -65,13 +65,18 @@ type Model struct {
 	partials   int                // counts draws of changed rows; the newest one settles
 	covered    bool               // the host shows something over the block
 	moving     bool               // the host moved the block; nothing draws before the redraw
+	shows      int                // counts calls to Show; a wait on an editor shown before is dropped
+	cellW      int                // the cell size last set, for an editor shown later
+	cellH      int
 
 	// Set by Open, which made the editor and chose the painter.
-	owned     bool        // Close closes the editor and the host's painter
-	closeHost func()      // closes the painter Open chose
-	mute      bool        // the host answers no colour query
-	terminal  slate.Theme // as last read from the terminal's settings
-	custom    slate.Theme // the host's own theme, kept on top of the terminal's
+	owned     bool          // Close closes the editor Open made and the host's painter
+	first     *slate.Editor // the editor Open made
+	closeHost func()        // closes the painter Open chose
+	mute      bool          // the host answers no colour query
+	terminal  slate.Theme   // as last read from the terminal's settings
+	reported  slate.Theme   // the colours the terminal itself reported
+	custom    slate.Theme   // the host's own theme, kept on top of the terminal's
 }
 
 // New wraps an editor. The caller still owns the editor and closes it, and
@@ -108,7 +113,7 @@ func (m *Model) Through(p Painter) { m.paint = p }
 func (m *Model) Close() {
 	defer func() {
 		if m.owned {
-			m.ed.Close()
+			m.first.Close()
 			m.closeHost()
 		}
 	}()
@@ -169,6 +174,7 @@ func (m *Model) asksTerminal() bool {
 }
 
 func (m *Model) setCell(w, h int) tea.Cmd {
+	m.cellW, m.cellH = w, h
 	m.ed.SetCellSize(w, h)
 	// Text is sized to the cell so that it tracks the terminal's zoom.
 	m.ed.SetTheme(slate.Theme{FontSize: h * 3 / 4})
@@ -228,14 +234,79 @@ func (m *Model) moved() tea.Cmd {
 }
 
 func (m *Model) wait() tea.Cmd {
+	ed, n := m.ed, m.shows
 	return func() tea.Msg {
 		select {
-		case <-m.ed.Updates():
-			return updateMsg{}
+		case <-ed.Updates():
+			return updateMsg(n)
 		case <-m.done:
 			return nil
 		}
 	}
+}
+
+// NewEditor makes another editor for the block to show: one with the block's
+// size, cell size and colours. The caller closes it. Show puts it on screen.
+// A block that Open made gives it the terminal's colours as its own editor
+// has them, and opts.Theme is left out.
+func (m *Model) NewEditor(opts slate.Options) (*slate.Editor, error) {
+	return slate.New(m.EditorOptions(opts))
+}
+
+// EditorOptions returns opts with the block's place, size, cell size and
+// colours filled in, for a host that calls slate.New itself: in a command,
+// away from the goroutine that runs Update, which is where EditorOptions,
+// like every method of the model, must be called. Show gives the editor
+// whatever of these changed in between.
+func (m *Model) EditorOptions(opts slate.Options) slate.Options {
+	at, _ := m.target()
+	opts.Col, opts.Row, opts.Cols, opts.Rows = at.X+1, at.Y+1, m.w, m.h
+	opts.CellWidth, opts.CellHeight = m.cellW, m.cellH
+	opts.Theme = m.terminal
+	if m.owned {
+		if m.reported.Background != "" {
+			opts.Theme.Background = m.reported.Background
+		}
+		if m.reported.Foreground != "" {
+			opts.Theme.Foreground = m.reported.Foreground
+		}
+	}
+	if m.cellH > 0 {
+		opts.Theme.FontSize = m.cellH * 3 / 4
+	}
+	return opts
+}
+
+// dress gives an editor the colours and text size the block has now.
+func (m *Model) dress(ed *slate.Editor) {
+	if m.owned {
+		ed.SetTheme(m.terminal)
+		ed.SetTheme(m.reported)
+	}
+	if m.cellH > 0 {
+		ed.SetCellSize(m.cellW, m.cellH)
+		ed.SetTheme(slate.Theme{FontSize: m.cellH * 3 / 4})
+	}
+	if m.owned {
+		ed.SetTheme(m.custom)
+	}
+}
+
+// Show makes the block draw ed in place of the editor it shows, as a tab
+// bar does. The block's rectangle, painter and colours stay. Keys, the mouse
+// and pastes go to ed from now on. The editor shown before keeps its
+// document, cursor and undo history, and Show brings it back. A host takes
+// the focus from an editor it hides, which stops its cursor from blinking.
+func (m *Model) Show(ed *slate.Editor) tea.Cmd {
+	if ed == m.ed {
+		return nil
+	}
+	m.ed = ed
+	m.shows++
+	m.dragging = slate.NoButton
+	m.place()
+	m.dress(ed)
+	return tea.Batch(m.wait(), m.Redraw())
 }
 
 // SetRect places the block at window cell (x, y), counted from 0, with the
@@ -270,16 +341,29 @@ func (m *Model) Redraw() tea.Cmd {
 // as a popup, or has stopped doing so. While the block is covered the model
 // writes no image, which would hide what the host drew. The editor keeps
 // its changes and the model draws them when the cover is gone.
+//
+// The image also goes from the cells the cover leaves blank. The host's
+// frame writes only the cells that changed, the ones with the cover's text,
+// and the image would stay in the rest. A detached painter erases it. In
+// the host's own terminal the screen is cleared and drawn again in full.
 func (m *Model) Cover(on bool) tea.Cmd {
 	if m.covered == on {
 		return nil
 	}
 	m.covered = on
-	if on {
-		m.paint.Leave() // a painter that writes again after a wipe would draw over the cover
+	if !on {
+		return m.Redraw()
+	}
+	m.paint.Leave() // a painter that writes again after a wipe would draw over the cover
+	if m.painted == nil {
 		return nil
 	}
-	return m.Redraw()
+	old := *m.painted
+	m.painted = nil
+	if !m.paint.Detached() {
+		return tea.ClearScreen
+	}
+	return tea.Tick(eraseDelay, func(time.Time) tea.Msg { return eraseMsg(old) })
 }
 
 // Contains reports whether window cell (x, y) is inside the block.
@@ -304,6 +388,9 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	}
 	switch msg := msg.(type) {
 	case updateMsg:
+		if int(msg) != m.shows {
+			return nil // from an editor shown before; Show waits on the new one
+		}
 		cmds := []tea.Cmd{m.draw(Rows), m.wait()}
 		// A blink of the cursor is not worth a whole image: the painter's
 		// copy may show the cursor in its other state.

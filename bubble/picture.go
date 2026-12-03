@@ -268,9 +268,13 @@ func (p *Picture) Cover(on bool) tea.Cmd {
 	}
 	p.covered = on
 	if on {
-		p.latest.Add(1)
-		p.paint.Leave() // as Model.Cover does
-		return nil
+		// As Model.Cover does: the picture goes from the cells the cover
+		// leaves blank.
+		if p.painted != nil && !p.paint.Detached() {
+			p.hide()
+			return tea.ClearScreen
+		}
+		return p.hide()
 	}
 	return p.Redraw()
 }

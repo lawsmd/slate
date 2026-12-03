@@ -49,7 +49,9 @@ type Config struct {
 //     SLATE_FORCE=1 is set.
 //
 // The model owns what Open made: Close closes the editor as well. Editor
-// returns the editor, for reading and exporting the document.
+// returns the editor, for reading and exporting the document. A host with
+// several documents makes the others with NewEditor and changes between
+// them with Show.
 func Open(cfg Config) (*Model, error) {
 	paint, host := cfg.Painter, Host{}
 	if paint == nil {
@@ -85,7 +87,7 @@ func Open(cfg Config) (*Model, error) {
 	ed.SetTheme(custom)
 
 	m := newModel(ed, !cfg.Private)
-	m.owned, m.closeHost, m.mute, m.terminal, m.custom = true, closeHost, host.Mute, terminal, custom
+	m.owned, m.first, m.closeHost, m.mute, m.terminal, m.custom = true, ed, closeHost, host.Mute, terminal, custom
 	m.paint = paint
 	if cfg.Title != "" || cfg.Meta != nil {
 		m.Describe(cfg.Title, cfg.Meta)
@@ -93,7 +95,8 @@ func Open(cfg Config) (*Model, error) {
 	return m, nil
 }
 
-// Editor returns the editor the block shows.
+// Editor returns the editor the block shows: the one Open made, until Show
+// names another.
 func (m *Model) Editor() *slate.Editor { return m.ed }
 
 // themeMsg is the theme read again from Windows Terminal's settings.
@@ -123,8 +126,10 @@ func (m *Model) terminalTheme(msg tea.Msg) (tea.Cmd, bool) {
 	}
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
+		m.reported.Background = msg.String()
 		m.setTheme(slate.Theme{Background: msg.String()})
 	case tea.ForegroundColorMsg:
+		m.reported.Foreground = msg.String()
 		m.setTheme(slate.Theme{Foreground: msg.String()})
 	case themeMsg:
 		if t, old := slate.Theme(msg), m.terminal; t.Background != old.Background || t.Foreground != old.Foreground ||
