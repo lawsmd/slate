@@ -13,7 +13,7 @@ import (
 var helpLines = []string{
 	"ctrl+s        save the note",
 	"ctrl+o        open a note by name, or start one",
-	"ctrl+w        close the tab",
+	"ctrl+f4       close the tab",
 	"ctrl+pgdn/up  next and previous tab",
 	"alt+1 … 9     go to a tab by its place",
 	"ctrl+q        quit; asks first when there are unsaved changes",
@@ -71,7 +71,7 @@ func (a *app) statusLine() string {
 			modified = " (modified)"
 		}
 	}
-	right, style := "ctrl+s save   ctrl+o open   ctrl+w close   f1 help", dim
+	right, style := "ctrl+s save   ctrl+o open   ctrl+f4 close   f1 help", dim
 	if a.status != "" {
 		right, style = a.status, lipgloss.NewStyle()
 		if a.alert {

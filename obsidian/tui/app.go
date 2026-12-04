@@ -488,7 +488,7 @@ func (a *app) closeTab(i int) tea.Cmd {
 	if t := a.tabs[i]; t.modified() && a.asked != "close" {
 		a.active = i
 		a.asked = "close"
-		a.say(t.title()+" has unsaved changes: ctrl+s saves, ctrl+w again closes without saving", true)
+		a.say(t.title()+" has unsaved changes: ctrl+s saves, ctrl+f4 again closes without saving", true)
 		return a.front()
 	}
 	a.asked = ""
@@ -825,7 +825,7 @@ func (a *app) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	key := msg.String()
-	if a.asked != "" && key != map[string]string{"quit": "ctrl+q", "close": "ctrl+w"}[a.asked] {
+	if a.asked != "" && key != map[string]string{"quit": "ctrl+q", "close": "ctrl+f4"}[a.asked] {
 		// Any other key takes the question back.
 		a.asked = ""
 		a.say("", false)
@@ -860,7 +860,9 @@ func (a *app) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+s":
 		a.save(a.cur())
 		return a, nil
-	case "ctrl+w":
+	case "ctrl+f4":
+		// Not ctrl+w: a terminal can send Ctrl+Backspace as Ctrl+W, and the
+		// editor takes it to delete a word.
 		return a, a.closeTab(a.active)
 	case "ctrl+o":
 		a.finder = newFinder(a.vault)

@@ -160,7 +160,7 @@ status line.
 | --- | --- |
 | `ctrl+s` | save the note |
 | `ctrl+o` | open a note by name, or start one with a name no note has |
-| `ctrl+w` | close the tab; asks first when the note has unsaved changes |
+| `ctrl+f4` | close the tab; asks first when the note has unsaved changes |
 | `ctrl+pgdn`, `ctrl+pgup` | next and previous tab |
 | `alt+1` to `alt+9` | go to a tab by its place |
 | `alt+enter` | follow the link the cursor is in |

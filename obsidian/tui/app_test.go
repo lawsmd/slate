@@ -214,17 +214,27 @@ func TestTabsAndLinks(t *testing.T) {
 	}
 
 	// Closing a changed note asks first.
-	h.key('w', tea.ModCtrl)
+	h.key(tea.KeyF4, tea.ModCtrl)
 	if len(a.tabs) != 2 || !strings.Contains(a.status, "unsaved changes") {
-		t.Fatalf("ctrl+w on a changed note: %d tabs, %q", len(a.tabs), a.status)
+		t.Fatalf("ctrl+f4 on a changed note: %d tabs, %q", len(a.tabs), a.status)
 	}
-	h.key('w', tea.ModCtrl)
+	h.key(tea.KeyF4, tea.ModCtrl)
 	h.until("the first tab to come back", front(home.file.Path, 1))
 
 	// A link to no note starts it, and the first save makes the file.
 	missing := filepath.Join(v.Root, "Missing note.md")
 	h.do(a.follow(home, slate.Followed{Href: "Missing note", Wiki: true}))
 	h.until("the new note to open", front(missing, 2))
+	// Ctrl+W, which a terminal can send for Ctrl+Backspace, deletes a word
+	// and leaves the tab open.
+	h.keys("hello there")
+	h.settle()
+	h.key('w', tea.ModCtrl)
+	h.key('w', tea.ModCtrl)
+	h.settle()
+	if len(a.tabs) != 2 || h.text(a.cur()) != "" {
+		t.Fatalf("ctrl+w twice: %d tabs, %q", len(a.tabs), h.text(a.cur()))
+	}
 	h.keys("hello")
 	h.settle()
 	h.key('s', tea.ModCtrl)
