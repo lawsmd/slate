@@ -24,6 +24,37 @@ func TestCtrlBackspaceDeletesAWord(t *testing.T) {
 	}
 }
 
+// Ctrl+B and Ctrl+I each turn their own mark on or off and keep the other.
+func TestBoldAndItalicCombine(t *testing.T) {
+	browserTest(t)
+	ctx := context.Background()
+	ed, err := New(Options{Markdown: "one two\n", Cols: 40, Rows: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ed.Close()
+	ed.Key(Key{Name: "Home", Mod: Ctrl})
+	ed.Key(Key{Name: "End", Mod: Shift})
+	for _, step := range []struct{ key, want string }{
+		{"b", "**one two**\n"},
+		{"i", "***one two***\n"},
+		{"b", "*one two*\n"},
+		{"b", "***one two***\n"},
+		{"i", "**one two**\n"},
+		{"b", "one two\n"},
+		{"i", "*one two*\n"},
+		{"i", "one two\n"},
+	} {
+		ed.Key(Key{Name: step.key, Mod: Ctrl})
+		if md, err := ed.Markdown(ctx); err != nil || md != step.want {
+			t.Fatalf("after Ctrl+%s: got %q, want %q, %v", step.key, md, step.want, err)
+		}
+	}
+	if sel, err := ed.Copy(ctx); err != nil || sel != "one two" {
+		t.Fatalf("selection is %q, %v", sel, err)
+	}
+}
+
 // The page's keys are the same on every system. CodeMirror gives a browser
 // on a Mac the Mac's own keys, where Cmd does what Ctrl does elsewhere and
 // Ctrl+A, Ctrl+B and Ctrl+E move the cursor. A terminal sends no Cmd, so the

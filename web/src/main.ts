@@ -4,7 +4,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { commonmarkLanguage, markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { Compartment, EditorSelection, EditorState, StateField, Transaction } from "@codemirror/state";
+import { Compartment, EditorState, StateField, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, type Command } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { toDoc } from "./doc";
@@ -23,7 +23,7 @@ import { liveField } from "./live";
 import { forget } from "./measure";
 import { mentionSource } from "./mentions";
 import { pictures, retryPictures, setPictures } from "./pictures";
-import { toggleWrap as wrapSelection } from "./wrap";
+import { toggleEmphasis as emphasis, toggleWrap as wrapSelection } from "./wrap";
 import { showName, title, titleFocus, titleFocused, titlePaste, titleSelection } from "./title";
 
 const highlight = HighlightStyle.define([
@@ -45,9 +45,15 @@ function toggleWrap(wrap: string): Command {
   return (view) => !current.plain && cmd(view);
 }
 
+/** Turns bold (bit 2) or italic (bit 1) on or off, unless the target is plain text. */
+function toggleEmphasis(bit: 1 | 2): Command {
+  const cmd = emphasis(bit);
+  return (view) => !current.plain && cmd(view);
+}
+
 const slateKeymap = [
-  { key: "Mod-b", run: toggleWrap("**") },
-  { key: "Mod-i", run: toggleWrap("*") },
+  { key: "Mod-b", run: toggleEmphasis(2) },
+  { key: "Mod-i", run: toggleEmphasis(1) },
   { key: "Mod-e", run: toggleWrap("`") },
   { key: "Mod-Shift-x", run: toggleWrap("~~") },
   { key: "Alt-l", run: (view: EditorView) => openLanguagePicker(view) },

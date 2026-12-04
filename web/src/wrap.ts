@@ -1,9 +1,33 @@
 // Wrapping the selection in a Markdown mark such as `**`.
 
-import { type ChangeSpec, EditorSelection, type StateCommand } from "@codemirror/state";
+import { type ChangeSpec, EditorSelection, type EditorState, type SelectionRange, type StateCommand } from "@codemirror/state";
 
 /** What opens a line before its text: indent, quote marks, a list marker, a task box, a heading's marks. */
 const linePrefix = /^(?:[ \t]*(?:>|[-+*](?=[ \t])|\d+[.)](?=[ \t])|\[[ xX]\](?=[ \t])|#{1,6}(?=[ \t]|$)))*[ \t]*/;
+
+/** A stretch of one line's text. Its line's text starts at `floor` and ends at `ceiling`. */
+interface Piece {
+  from: number;
+  to: number;
+  floor: number;
+  ceiling: number;
+}
+
+/** The text of each line a selection covers, without the line's prefix or the spaces at its ends. */
+function piecesOf(state: EditorState, range: SelectionRange): Piece[] {
+  const pieces: Piece[] = [];
+  for (let pos = range.from; pos <= range.to; ) {
+    const line = state.doc.lineAt(pos);
+    const content = line.from + linePrefix.exec(line.text)![0].length;
+    let from = Math.max(pos, content);
+    let to = Math.min(range.to, line.to);
+    while (from < to && /\s/.test(state.sliceDoc(from, from + 1))) from++;
+    while (to > from && /\s/.test(state.sliceDoc(to - 1, to))) to--;
+    if (to > from) pieces.push({ from, to, floor: content, ceiling: line.to });
+    pos = line.to + 1;
+  }
+  return pieces;
+}
 
 /**
  * Wraps the selection in a Markdown mark such as `**`, or unwraps it when the
@@ -26,18 +50,7 @@ export function toggleWrap(wrap: string): StateCommand {
             }
             return { changes: { from: pos, insert: wrap + wrap }, range: EditorSelection.cursor(pos + n) };
           }
-          // The text of each line the selection covers, without its prefix or the spaces at its ends.
-          const pieces: { from: number; to: number }[] = [];
-          for (let pos = range.from; pos <= range.to; ) {
-            const line = state.doc.lineAt(pos);
-            const content = line.from + linePrefix.exec(line.text)![0].length;
-            let from = Math.max(pos, content);
-            let to = Math.min(range.to, line.to);
-            while (from < to && /\s/.test(state.sliceDoc(from, from + 1))) from++;
-            while (to > from && /\s/.test(state.sliceDoc(to - 1, to))) to--;
-            if (to > from) pieces.push({ from, to });
-            pos = line.to + 1;
-          }
+          const pieces = piecesOf(state, range);
           if (!pieces.length) return { range };
           // Where the selection runs on to another line, the marks of an
           // earlier wrap sit inside it: a piece's text holds them.
@@ -61,6 +74,68 @@ export function toggleWrap(wrap: string): StateCommand {
           const from = set.mapPos(first.from, 1);
           const to = set.mapPos(last.to, -1);
           return { changes: set, range: range.anchor > range.head ? EditorSelection.range(to, from) : EditorSelection.range(from, to) };
+        }),
+        { userEvent: "input", scrollIntoView: true },
+      ),
+    );
+    return true;
+  };
+}
+
+/**
+ * Turns bold (bit 2) or italic (bit 1) on or off for the selection, keeping
+ * the other. The stars around a text, and any the selection takes in at its
+ * ends, are one run: `*` italic, `**` bold, `***` both. As in toggleWrap the
+ * stars go around the text of each line alone. Over several lines the mark
+ * goes off when every line has it, and otherwise on for the lines without it.
+ */
+export function toggleEmphasis(bit: 1 | 2): StateCommand {
+  return ({ state, dispatch }) => {
+    /** Counts the stars from one end of a stretch: its start when step is 1, its end when step is -1. */
+    const stars = (from: number, to: number, step: 1 | -1) => {
+      let n = 0;
+      for (let p = step === 1 ? from : to - 1; p >= from && p < to && state.sliceDoc(p, p + 1) === "*"; p += step) n++;
+      return n;
+    };
+    dispatch(
+      state.update(
+        state.changeByRange((range) => {
+          let pieces: Piece[];
+          if (range.empty) {
+            const line = state.doc.lineAt(range.from);
+            const content = line.from + linePrefix.exec(line.text)![0].length;
+            pieces = [{ from: range.from, to: range.from, floor: Math.min(content, range.from), ceiling: line.to }];
+          } else {
+            pieces = piecesOf(state, range);
+          }
+          if (!pieces.length) return { range };
+          // Each piece's text without the stars the selection took in, and the marks it has now.
+          const spans = pieces.map((p) => {
+            const innerL = stars(p.from, p.to, 1);
+            const innerR = Math.min(stars(p.from, p.to, -1), p.to - p.from - innerL);
+            const has = Math.min(3, stars(p.floor, p.from, -1) + innerL, stars(p.to, p.ceiling, 1) + innerR);
+            return { from: p.from + innerL, to: p.to - innerR, has };
+          });
+          const off = spans.every((s) => (s.has & bit) !== 0);
+          const changes: ChangeSpec[] = [];
+          // Where the text of the first span starts and that of the last one ends, after the change.
+          let from = 0;
+          let to = 0;
+          let moved = 0;
+          for (const [i, s] of spans.entries()) {
+            const next = off ? s.has & ~bit : s.has | bit;
+            changes.push(
+              { from: s.from - s.has, to: s.from, insert: "*".repeat(next) },
+              { from: s.to, to: s.to + s.has, insert: "*".repeat(next) },
+            );
+            if (i === 0) from = s.from + next - s.has;
+            to = s.to + moved + next - s.has;
+            moved += 2 * (next - s.has);
+          }
+          return {
+            changes,
+            range: range.anchor > range.head ? EditorSelection.range(to, from) : EditorSelection.range(from, to),
+          };
         }),
         { userEvent: "input", scrollIntoView: true },
       ),
