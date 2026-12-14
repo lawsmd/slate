@@ -1,29 +1,17 @@
 package obsidian
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif" // the picture formats Picture reads
-	"image/jpeg"
-	"image/png"
 	"os"
 	"sync"
 	"time"
 
-	_ "golang.org/x/image/bmp"
-	"golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
+	"github.com/lawsmd/slate/internal/picture"
 )
 
-const (
-	// maxPictureFile and maxPicturePixels bound what Picture decodes.
-	maxPictureFile   = 96 << 20
-	maxPicturePixels = 120_000_000
-	// asIs is the largest file sent unchanged when it is narrow enough.
-	asIs = 512 << 10
-)
+// asIs is the largest file sent unchanged when it is narrow enough.
+const asIs = picture.AsIs
 
 // Picture reads the picture at path for an editor that can show it at most
 // maxWidth pixels wide. A small picture is returned as its file holds it. A
@@ -35,49 +23,17 @@ func Picture(path string, maxWidth int) (mime string, data []byte, err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if info.Size() > maxPictureFile {
-		return "", nil, fmt.Errorf("%s: the picture is too large to show", info.Name())
+	if info.Size() > picture.MaxBytes {
+		return "", nil, fmt.Errorf("%s: %w", info.Name(), picture.ErrTooLarge)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", nil, err
 	}
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
-	if err != nil {
+	if mime, data, err = picture.Fit(raw, maxWidth); err != nil {
 		return "", nil, fmt.Errorf("%s: %w", info.Name(), err)
 	}
-	if cfg.Width < 1 || cfg.Height < 1 || cfg.Width*cfg.Height > maxPicturePixels {
-		return "", nil, fmt.Errorf("%s: the picture is too large to show", info.Name())
-	}
-	maxWidth = max(maxWidth, 16)
-	if cfg.Width <= maxWidth && len(raw) <= asIs && format != "bmp" {
-		return "image/" + format, raw, nil
-	}
-	src, _, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return "", nil, fmt.Errorf("%s: %w", info.Name(), err)
-	}
-	w := min(cfg.Width, maxWidth)
-	h := max(cfg.Height*w/cfg.Width, 1)
-	opaque := false
-	if o, ok := src.(interface{ Opaque() bool }); ok {
-		opaque = o.Opaque()
-	}
-	var out bytes.Buffer
-	if opaque {
-		dst := image.NewRGBA(image.Rect(0, 0, w, h))
-		draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
-		if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 88}); err != nil {
-			return "", nil, err
-		}
-		return "image/jpeg", out.Bytes(), nil
-	}
-	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
-	if err := png.Encode(&out, dst); err != nil {
-		return "", nil, err
-	}
-	return "image/png", out.Bytes(), nil
+	return mime, data, nil
 }
 
 // Pictures keeps the pictures Picture made, so that a note shown again, or

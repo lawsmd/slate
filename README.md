@@ -527,6 +527,8 @@ attachments (`web/src/targets/jira-import.ts`).
 | `obsidian/` | an Obsidian vault on disk: finding it, resolving a link, searching notes, scaling a picture, rewriting links after a rename |
 | `obsidian/tui/` | the vault's app: notes in tabs, started by `slate FILE` for a note in a vault |
 | `internal/textfile/` | reading, saving and renaming a text file with its line endings kept |
+| `internal/picture/` | decodes a picture and scales it to the width a page shows it at |
+| `internal/launch/` | opens a file or an address in the system's program for it |
 | `herdr/` | draws from inside a Herdr pane; the helper that writes around Herdr is for Windows |
 | `PORTING.md` | what is ready for macOS and Linux, and what is left |
 | `.github/workflows/test.yml` | the tests on Windows, Linux and macOS runners |
