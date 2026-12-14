@@ -32,6 +32,13 @@ import (
 //go:embed web/dist/index.html
 var pageHTML string
 
+// Page returns the editor's page: one HTML document with its script and
+// styles inside it. A host that shows the editor in a browser of its own
+// serves it. The page then sends its messages through the function the host
+// names, where a terminal's page calls the DevTools binding. See
+// web/src/host.ts and web/src/served.ts.
+func Page() string { return pageHTML }
+
 // ErrClosed is returned by calls on an editor after Close.
 var ErrClosed = errors.New("slate: the editor is closed")
 

@@ -14,6 +14,10 @@ const usage = `usage:
                                A note in an Obsidian vault opens with tabs,
                                and its links open the notes they name;
                                SLATE_VAULT=0 opens it alone
+  slate FILE --browser         edit the file in a browser tab: slate shows the
+                               tab's address here and writes the file a second
+                               after each change; o opens the browser again,
+                               q quits
   slate FOLDER                 open an Obsidian vault, starting with a
                                search for the note to open
   slate comment [-o out.json]  write a comment; ctrl+s prints it as ADF

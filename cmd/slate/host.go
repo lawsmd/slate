@@ -111,13 +111,20 @@ func inVault(path string) (*obsidian.Vault, bool) {
 // open edits one file. A file that does not exist starts empty, and the
 // first save makes it. A file in an Obsidian vault opens in the vault's app,
 // which has tabs and follows links, and so does the vault's folder.
+//
+// With --browser, before or after the file, the file opens in a browser tab
+// instead and this terminal shows where. See browse.
 func open(args []string) error {
+	args, inBrowser := takeFlag(args, "browser")
 	if len(args) != 1 {
 		return errors.New("give one file to open")
 	}
 	h := &host{path: args[0]}
 	name := filepath.Base(h.path)
 	if info, err := os.Stat(h.path); err == nil && info.IsDir() {
+		if inBrowser {
+			return fmt.Errorf("%s: a folder; --browser opens one file", name)
+		}
 		v, ok := inVault(h.path)
 		if !ok {
 			return fmt.Errorf("%s: a folder; slate opens the folder of an Obsidian vault, or a file", name)
@@ -127,6 +134,10 @@ func open(args []string) error {
 	var ok bool
 	if h.target, ok = textfile.Target(h.path); !ok {
 		return fmt.Errorf("%s: unsupported file type; slate opens .md and .txt files", name)
+	}
+	if inBrowser {
+		// A note in a vault opens alone: the vault's app is the terminal's.
+		return browse(h.path, h.target)
 	}
 	if v, ok := inVault(h.path); ok {
 		return tui.Run(v, h.path)
@@ -138,6 +149,20 @@ func open(args []string) error {
 	h.file = file
 	_, err = h.run(text)
 	return err
+}
+
+// takeFlag removes the flag name from args, written with one dash or two, and
+// reports whether it was there. A file's name comes with an extension, so it
+// cannot be taken for a flag.
+func takeFlag(args []string, name string) (rest []string, found bool) {
+	for _, a := range args {
+		if a == "-"+name || a == "--"+name {
+			found = true
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	return rest, found
 }
 
 func comment(args []string) error {

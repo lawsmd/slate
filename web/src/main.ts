@@ -13,6 +13,7 @@ import { defaultRender, renderCompartment, renderConfig, trackFocus, type Render
 import { blink, setSteady } from "./blink";
 import { scrollbar } from "./scrollbar";
 import { showSelection } from "./selected";
+import { lock, serve, served } from "./served";
 import { blocks } from "./blocks";
 import { applyEdit, editMarks, origin, written, writtenText, type Edit } from "./edits";
 import { anchorPos, follow, setFollow } from "./follow";
@@ -115,8 +116,12 @@ const lossMarks = StateField.define<DecorationSet>({
 /** Counts document changes. The host keeps the text it was last sent with its number. */
 let revision = 0;
 
-/** Documents longer than this are not sent with each change; the host asks for them. */
-const sendLimit = 256 * 1024;
+/**
+ * Documents longer than this are not sent with each change; the host asks for
+ * them. A served page sends every one, so that its host can save the newest
+ * text when the tab has gone.
+ */
+const sendLimit = served ? Infinity : 256 * 1024;
 
 const view = new EditorView({
   parent: document.getElementById("root")!,
@@ -147,6 +152,7 @@ const view = new EditorView({
       keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       editMarks,
       written,
+      lock,
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
         revision++;
@@ -314,5 +320,7 @@ const api = {
 };
 
 (window as unknown as { slate: typeof api }).slate = api;
+
+if (served) serve(view, api, () => revision);
 
 document.fonts.ready.then(() => notifyHost("ready"));

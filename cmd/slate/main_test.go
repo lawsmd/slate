@@ -24,6 +24,9 @@ func TestRoute(t *testing.T) {
 		// A file slate does not open still goes to open, which says so.
 		{"report.pdf", "open", "report.pdf"},
 		{"a.md|b.md", "open", "a.md|b.md"},
+		// open takes --browser from either side of the file.
+		{"notes.md|--browser", "open", "notes.md|--browser"},
+		{"--browser|notes.md", "open", "--browser|notes.md"},
 		{"ls|-json", "ls", "-json"},
 		{"read", "read", ""},
 		{"edit|-new|text|7", "edit", "-new|text|7"},
@@ -45,6 +48,25 @@ func TestRoute(t *testing.T) {
 
 // TestOpenRefuses checks the files open turns away before it starts an
 // editor.
+func TestTakeFlag(t *testing.T) {
+	for _, c := range []struct {
+		args  string
+		rest  string
+		found bool
+	}{
+		{"notes.md", "notes.md", false},
+		{"notes.md|--browser", "notes.md", true},
+		{"-browser|notes.md", "notes.md", true},
+		{"--browser", "", true},
+		{"browser.md", "browser.md", false},
+	} {
+		rest, found := takeFlag(strings.Split(c.args, "|"), "browser")
+		if strings.Join(rest, "|") != c.rest || found != c.found {
+			t.Errorf("takeFlag(%q) = %q, %v; want %q, %v", c.args, rest, found, c.rest, c.found)
+		}
+	}
+}
+
 func TestOpenRefuses(t *testing.T) {
 	dir := t.TempDir()
 	latin1 := filepath.Join(dir, "latin1.txt")
@@ -57,6 +79,11 @@ func TestOpenRefuses(t *testing.T) {
 	}{
 		{nil, "one file"},
 		{[]string{"a.md", "b.md"}, "one file"},
+		{[]string{"--browser"}, "one file"},
+		{[]string{"--browser", "a.md", "b.md"}, "one file"},
+		{[]string{dir, "--browser"}, "--browser opens one file"},
+		{[]string{"-browser", filepath.Join(dir, "report.pdf")}, "report.pdf: unsupported file type"},
+		{[]string{latin1, "--browser"}, "latin1.txt: not UTF-8"},
 		{[]string{filepath.Join(dir, "report.pdf")}, "report.pdf: unsupported file type"},
 		{[]string{latin1}, "latin1.txt: not UTF-8"},
 	} {

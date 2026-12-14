@@ -77,6 +77,9 @@ and Ctrl+A, Ctrl+B, Ctrl+E for cursor movement. A terminal has no Cmd key to sen
 real Mac may still differ: the test cannot show what macOS itself does with a Ctrl key
 that the DevTools protocol sends.
 
+The page that `slate FILE --browser` serves to a browser tab leaves the platform as it
+is: its keys come from that browser, and a Mac there has Cmd.
+
 The `alt+` keys (`alt+l`, `alt+enter`, `alt+1` to `alt+9`) reach slate on a Mac only when
 the terminal sends Option as Meta. Terminal.app and iTerm2 have a setting for it, and
 Ghostty has `macos-option-as-alt`.

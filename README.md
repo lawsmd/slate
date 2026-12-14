@@ -79,6 +79,7 @@ show that the image is on screen, so judge the feel with `-manual`.
 ```
 go install ./cmd/slate           # puts slate on the PATH, in Go's bin directory
 slate file.md                    # edit a file; ctrl+s saves, ctrl+q quits
+slate file.md --browser          # edit the file in a browser tab; slate saves it
 slate path/to/vault              # open an Obsidian vault, starting with the note search
 slate comment -o out.json        # write a comment; ctrl+s writes it as ADF
 slate shot -o out.png file.md    # render to a PNG without a terminal
@@ -122,6 +123,30 @@ prepend_rules = [
 
 With `SLATE_KEYLOG` set to a file path, `slate` writes there each key press as the
 terminal reported it.
+
+`slate FILE --browser` opens the file in a browser tab. The flag goes before or after the
+file. slate serves the editor's page from `127.0.0.1` at a port the system picks, opens
+the address in the default browser, and shows the address in the pane, from where it can
+be copied into any other browser. In the pane `o` opens the browser again and `q` quits.
+
+The tab has the terminal's colours and font, read as the terminal's editor reads them,
+and it follows a change of theme. slate writes the file one second after the last change,
+when the tab closes, and when the pane's program quits. `ctrl+s` in the tab writes it at
+once. The tab's title is the file's name, with a dot before it while a change waits to be
+written. The title above the text renames the file, as in the terminal.
+
+slate reads the file again when another program changes it. A tab with no change of its
+own shows the new text. Otherwise slate leaves the file as it is and the tab asks which
+text to keep. One tab has the document at a time: a second tab on the address takes it,
+and the first says so. When slate stops, the tab says so and takes no more input.
+
+The address holds a random token and lasts until slate quits. The server answers this
+machine only and refuses a request another site's page made, and the page's content
+security policy lets it reach no server but its own. The document is listed by `slate ls`
+like any other, and `slate edit` writes in it while a tab has it open. A note in an
+Obsidian vault opens alone in the browser, without the vault's tabs, link completion or
+pictures. Where standard output is not a terminal, slate prints the address, opens no
+browser, and serves until it is interrupted.
 
 `slate mail FILE.eml` shows a mail message as its sender designed it: HTML with CSS,
 tables and the pictures that came with it, or plain text. The arrow keys, PageUp,
@@ -545,6 +570,7 @@ attachments (`web/src/targets/jira-import.ts`).
 | `internal/textfile/` | reading, saving and renaming a text file with its line endings kept |
 | `internal/picture/` | decodes a picture and scales it to the width a page shows it at |
 | `internal/launch/` | opens a file or an address in the system's program for it |
+| `internal/serve/` | serves the editor's page to a browser tab on this machine and holds the tab's document, for `slate FILE --browser` |
 | `testdata/mail/` | mail messages for the tests and for `slate mail` |
 | `herdr/` | draws from inside a Herdr pane; the helper that writes around Herdr is for Windows |
 | `PORTING.md` | what is ready for macOS and Linux, and what is left |
@@ -554,7 +580,7 @@ attachments (`web/src/targets/jira-import.ts`).
 | `web/src/targets/` | one file per downstream format |
 | `web/src/mail/` | the mail viewer's page: the sanitiser, the CSS rewriter and plain-text layout |
 | `web/dist/index.html`, `web/dist/mail.html` | the built pages, embedded in the Go package |
-| `cmd/slate/` | the `slate` command: the file editor, the start of the vault's app, a demo comment box, the mail reader, and the `ls`, `read`, `edit` and `watch` commands |
+| `cmd/slate/` | the `slate` command: the file editor, the same file in a browser tab, the start of the vault's app, a demo comment box, the mail reader, and the `ls`, `read`, `edit` and `watch` commands |
 | `cmd/slate-bench/` | latency test |
 | `cmd/slate-probe/` | experiments for drawing under a multiplexer |
 

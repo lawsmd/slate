@@ -36,4 +36,10 @@ such as claude, for the whole session. When an edit is refused because the
 document changed, read again and retry.
 
 The person saves, with ctrl+s. No command saves or sends. Do not run
-"slate FILE": it opens a full-screen editor.`
+"slate FILE": it opens a full-screen editor.
+
+A file open in a browser tab ("slate FILE --browser") is listed with
+meta.browser. slate writes that file a second after each change, yours
+included, and shows a change made on disk when the person has none unsaved.
+An edit there needs the tab open: when it is refused for want of a tab, give
+the person the address in the message.`
