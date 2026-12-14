@@ -180,6 +180,19 @@ func launch(t *testing.T, online bool) *browser.Browser {
 	return br
 }
 
+// refresh is the line of a hostile document that sends its frame to another
+// address. Where no sandbox stops it, the frame loses its document within
+// the moment, so a test that goes on to click in the frame takes the line
+// out with still and gives it a frame of its own.
+func refresh(base string) string {
+	return `<meta http-equiv="refresh" content="0;url=` + base + `/refresh">`
+}
+
+// still is a hostile document without the line that sends its frame away.
+func still(base string, inner bool) string {
+	return strings.Replace(hostile(base, inner), refresh(base)+"\n", "", 1)
+}
+
 // hostile is a document that tries each way a message has to run a script or
 // to reach a server. inner adds a frame with an address of its own.
 func hostile(base string, inner bool) string {
@@ -188,7 +201,7 @@ func hostile(base string, inner bool) string {
 		frame = `<iframe src="` + base + `/inner"></iframe>`
 	}
 	return `<html><head>
-<meta http-equiv="refresh" content="0;url=` + base + `/refresh">
+` + refresh(base) + `
 <link rel="stylesheet" href="` + base + `/sheet.css">
 <link rel="prefetch" href="` + base + `/prefetch.png">
 <style>@import url(` + base + `/import.css);
@@ -289,7 +302,8 @@ func TestRequestsFail(t *testing.T) {
 	var paused []string
 	doc := `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <img id="blob">
-<iframe id="f" style="width:600px;height:400px" srcdoc="` + html.EscapeString(hostile(web.URL, true)) + `"></iframe>
+<iframe id="f" style="width:600px;height:400px" srcdoc="` + html.EscapeString(still(web.URL, true)) + `"></iframe>
+<iframe srcdoc="` + html.EscapeString(refresh(web.URL)) + `"></iframe>
 <script>
 fetch("data:image/png;base64,` + dot + `").then((r) => r.blob()).then((b) => {
   document.getElementById("blob").src = URL.createObjectURL(b);
@@ -325,7 +339,7 @@ fetch("` + web.URL + `/script-fetch").catch(() => { window.fetchFailed = 1 });
 	stopped := strings.Join(paused, " ")
 	mu.Unlock()
 	t.Logf("stopped: %s", stopped)
-	for _, want := range []string{"/picture.png", "/sheet.css", "/import.css", "/background.png", "/inner", "/script-fetch", "/followed"} {
+	for _, want := range []string{"/picture.png", "/sheet.css", "/import.css", "/background.png", "/inner", "/script-fetch", "/refresh", "/followed"} {
 		if !strings.Contains(stopped, want) {
 			t.Errorf("the request for %s was not held; held: %s", want, stopped)
 		}
@@ -350,7 +364,8 @@ func TestNoNetwork(t *testing.T) {
 	web := newSite(t)
 	doc := `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <img src="` + web.URL + `/outer.png">
-<iframe id="f" style="width:600px;height:400px" srcdoc="` + html.EscapeString(hostile(web.URL, true)) + `"></iframe>
+<iframe id="f" style="width:600px;height:400px" srcdoc="` + html.EscapeString(still(web.URL, true)) + `"></iframe>
+<iframe srcdoc="` + html.EscapeString(refresh(web.URL)) + `"></iframe>
 <script>fetch("` + web.URL + `/script-fetch").catch(() => { window.fetchFailed = 1 });</script>
 </body></html>`
 	p := open(t, br, doc, nil)
