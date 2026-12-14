@@ -20,10 +20,19 @@ type Options struct {
 	// GPU leaves GPU compositing on. Software compositing is the default
 	// because a screenshot of a GPU frame needs a read-back from the card.
 	GPU bool
+	// Online lets the browser reach the network. By default it is started
+	// with a proxy that does not exist, at Nowhere, and told to use it for
+	// every address: no request, and no connection made ahead of one, leaves
+	// the machine. slate's pages load nothing from the network.
+	Online bool
 	// Args are extra command-line switches. Those in the environment
 	// variable ArgsEnv follow them.
 	Args []string
 }
+
+// Nowhere is the proxy of a browser that is not Online. Nothing listens on
+// the port, so a connection to it is refused at once.
+const Nowhere = "http://127.0.0.1:1"
 
 // Browser is one running headless browser.
 type Browser struct {
@@ -70,6 +79,11 @@ func Launch(opts Options) (*Browser, error) {
 	}
 	if !opts.GPU {
 		args = append(args, "--disable-gpu")
+	}
+	if !opts.Online {
+		// A browser sends nothing to its proxy for an address of the machine
+		// itself, unless the list of exceptions takes that rule away.
+		args = append(args, "--proxy-server="+Nowhere, "--proxy-bypass-list=<-loopback>")
 	}
 	args = append(args, opts.Args...)
 	args = append(args, strings.Fields(os.Getenv(ArgsEnv))...)

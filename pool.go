@@ -16,9 +16,13 @@ var pool struct {
 	held  bool // Warm's own use of the browser is counted in users
 }
 
+// online, when a test sets it, starts the pool's browser with a network to
+// reach. A test of what keeps a page from the network needs one.
+var online bool
+
 // launch starts the pool's browser. The caller holds pool.mu.
 func launch(path string) error {
-	br, err := browser.Launch(browser.Options{Path: path})
+	br, err := browser.Launch(browser.Options{Path: path, Online: online})
 	if err != nil {
 		return err
 	}

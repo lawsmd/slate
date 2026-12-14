@@ -213,6 +213,9 @@ call `ed.Invalidate()` and draw again. The `bubble` package does this bookkeepin
 
 Every editor of a process is a page in one browser. The first `New` starts the browser
 (about 0.8 s measured) unless `Warm` did so earlier; a second editor opens in about 0.3 s.
+slate starts the browser with a proxy address that nothing listens on, and its pages
+load nothing from the web. A picture reaches a page through the host: `Options.Assets`
+for a document.
 
 `Key`, `Mouse`, `Paste`, `Focus`, `SetRect`, `SetCellSize`, `SetTheme`, `SetRender`,
 `SetTarget` and `SetMarkdown` return at once. slate sends them to the page in the order
