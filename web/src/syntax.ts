@@ -1,6 +1,7 @@
 // Conventions slate reads on top of Markdown. The live view draws them and
 // the targets export them.
 
+import type { SyntaxNode, Tree } from "@lezer/common";
 import type { MarkdownConfig } from "@lezer/markdown";
 
 const frontmatterOpen = /^---[ \t]*$/;
@@ -148,3 +149,67 @@ export const BlockId: MarkdownConfig = {
     },
   ],
 };
+
+/**
+ * A line of dashes is a rule, also straight under a line of text. CommonMark
+ * would make that text a heading, so deleting the empty line above a rule
+ * would turn the paragraph above into a heading. A line of `=` under text is
+ * still a heading.
+ *
+ * Other Markdown readers still make such text a heading: `ruleBreaks` puts
+ * an empty line above each of these rules in an export.
+ */
+export const DashRule: MarkdownConfig = {
+  parseBlock: [
+    {
+      name: "SetextHeading",
+      leaf: () => ({
+        nextLine(cx, line, leaf) {
+          // A lazy line, one that leaves out a quote's marks, cannot underline. `depth`
+          // counts the blocks the line continues; lezer does not declare it.
+          const depth = (line as unknown as { depth: number }).depth;
+          if (line.next !== 61 || depth < cx.depth || line.indent >= line.baseIndent + 4) return false; // =
+          let end = line.pos + 1;
+          while (end < line.text.length && line.text.charCodeAt(end) === 61) end++;
+          if (line.text.slice(end).trim()) return false;
+          const underline = cx.elt("HeaderMark", cx.lineStart + line.pos, cx.lineStart + end);
+          cx.nextLine();
+          cx.addLeafElement(
+            leaf,
+            cx.elt("SetextHeading1", leaf.start, cx.prevLineEnd(), [...cx.parser.parseInline(leaf.content, leaf.start), underline]),
+          );
+          return true;
+        },
+        finish: () => false,
+      }),
+    },
+  ],
+};
+
+/**
+ * The text with an empty line above each rule of dashes that sits straight
+ * under a paragraph, so that other Markdown readers draw a rule there too.
+ * Inside a quote the empty line keeps the quote marks.
+ */
+export function ruleBreaks(source: { text: string; tree: Tree }): string {
+  const { text, tree } = source;
+  const at: { pos: number; prefix: string }[] = [];
+  tree.iterate({
+    enter(node) {
+      if (node.name !== "HorizontalRule") return;
+      if (text[node.from] !== "-") return false;
+      const start = text.lastIndexOf("\n", node.from - 1) + 1;
+      if (start === 0) return false;
+      const prevStart = text.lastIndexOf("\n", start - 2) + 1;
+      const before = tree.resolveInner(start - 1, -1);
+      let para = false;
+      for (let n: SyntaxNode | null = before; n; n = n.parent) if (n.name === "Paragraph") para = true;
+      if (!para || !text.slice(prevStart, start - 1).trim()) return false;
+      at.push({ pos: start, prefix: text.slice(start, node.from).trimEnd() });
+      return false;
+    },
+  });
+  let out = text;
+  for (const { pos, prefix } of at.reverse()) out = out.slice(0, pos) + prefix + "\n" + out.slice(pos);
+  return out;
+}

@@ -93,3 +93,39 @@ describe("the tree for a host", () => {
     expect(slice(byType("InlineCode"))).toBe("`x`");
   });
 });
+
+describe("a rule of dashes under text", () => {
+  const types = (name: string, text: string) => toDoc(parse(target(name), text)).root.children!.map((c) => c.type);
+
+  test("is a rule, and the text stays a paragraph, in every Markdown target", () => {
+    for (const name of ["markdown", "obsidian", "jira"]) {
+      expect(types(name, "text\n---\nmore\n"), name).toEqual(["Paragraph", "HorizontalRule", "Paragraph"]);
+      expect(types(name, "text\n\n---\n"), name).toEqual(["Paragraph", "HorizontalRule"]);
+    }
+  });
+
+  test("a line of = under text still makes a heading", () => {
+    expect(types("markdown", "Title\n===\n")).toEqual(["SetextHeading1"]);
+    expect(types("markdown", "Title\n=== x\n")).toEqual(["Paragraph"]);
+    // A line that leaves out the quote's marks continues the quoted paragraph.
+    expect(types("markdown", "> Title\n===\n")).toEqual(["Blockquote"]);
+    const quoted = toDoc(parse(target("markdown"), "> Title\n> ===\n")).root.children![0];
+    expect(quoted.children!.map((c) => c.type)).toContain("SetextHeading1");
+  });
+
+  test("inside a quote it is a rule too", () => {
+    const doc = toDoc(parse(target("markdown"), "> text\n> ---\n"));
+    expect(doc.root.children![0].children!.map((c) => c.type)).toEqual(["QuoteMark", "Paragraph", "QuoteMark", "HorizontalRule"]);
+  });
+
+  test("is exported with an empty line above it", () => {
+    for (const name of ["markdown", "obsidian"]) {
+      const t = target(name);
+      const out = (text: string) => t.export(parse(t, text)).body;
+      expect(out("text\n---\nmore\n"), name).toBe("text\n\n---\nmore\n");
+      expect(out("> text\n> ---\n"), name).toBe("> text\n>\n> ---\n");
+      expect(out("text\n\n---\n"), name).toBe("text\n\n---\n");
+      expect(out("---\na: b\n---\n\ntext\n***\n"), name).toBe("---\na: b\n---\n\ntext\n***\n");
+    }
+  });
+});

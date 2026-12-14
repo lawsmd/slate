@@ -382,12 +382,17 @@ export parse with the same extensions.
 lines at the very start of the document is one `Frontmatter` node, shown as typed in the
 code font.
 
+In every Markdown target a line of dashes is a rule, also straight under a line of text,
+where CommonMark would make that text a heading. The `markdown` and `obsidian` exports
+put an empty line above such a rule, so other readers draw a rule too. A line of `=`
+under text is still a heading.
+
 `obsidian` is `markdown` with Obsidian's additions. A wiki link (`[[Note]]`,
 `[[Note|alias]]`, `[[Note#Heading]]`, `[[Note#^block]]`, `[[#Heading]]`) is drawn as a
 link that shows its alias, or the note and the place in it as `Note > Heading`. An embed
 (`![[file]]`) is drawn the same way, a `#tag` as a tag, and a block name (`^id` at the end
 of a line) dimmed. The brackets show while the cursor is in the link. The text is saved
-as typed. `Render.WikiLink: "raw"` turns the drawing off. What a link opens is the
+as typed, apart from the empty line above a rule. `Render.WikiLink: "raw"` turns the drawing off. What a link opens is the
 host's business: see "Links" in `EMBEDDING.md`.
 
 `text` is plain text. The editor reads none of it as Markdown, the Markdown keys do

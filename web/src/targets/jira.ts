@@ -3,11 +3,11 @@
 
 import { parser as baseParser, GFM } from "@lezer/markdown";
 import type { SyntaxNode, Tree } from "@lezer/common";
-import { calloutPanels, calloutPattern, mentionScheme } from "../syntax";
+import { calloutPanels, calloutPattern, DashRule, mentionScheme } from "../syntax";
 import type { Loss, Source, Target } from "./index";
 import { fromADF, lostOnImport } from "./jira-import";
 
-const syntax = [GFM];
+const syntax = [GFM, DashRule];
 const mdParser = baseParser.configure(syntax);
 
 export interface Mark {

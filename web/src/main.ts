@@ -23,6 +23,7 @@ import { liveField } from "./live";
 import { forget } from "./measure";
 import { mentionSource } from "./mentions";
 import { pictures, retryPictures, setPictures } from "./pictures";
+import { toggleWrap as wrapSelection } from "./wrap";
 import { showName, title, titleFocus, titleFocused, titlePaste, titleSelection } from "./title";
 
 const highlight = HighlightStyle.define([
@@ -38,37 +39,10 @@ const highlight = HighlightStyle.define([
   { tag: [t.processingInstruction, t.meta, t.contentSeparator], color: "var(--sl-dim)" },
 ]);
 
-/** Wraps the selection in a Markdown mark such as `**`, or unwraps it. */
+/** Wraps the selection in a Markdown mark, unless the target is plain text. */
 function toggleWrap(wrap: string): Command {
-  return (view) => {
-    if (current.plain) return false;
-    const { state } = view;
-    view.dispatch(
-      state.changeByRange((range) => {
-        const n = wrap.length;
-        const before = state.sliceDoc(range.from - n, range.from);
-        const after = state.sliceDoc(range.to, range.to + n);
-        if (before === wrap && after === wrap) {
-          return {
-            changes: [
-              { from: range.from - n, to: range.from },
-              { from: range.to, to: range.to + n },
-            ],
-            range: EditorSelection.range(range.from - n, range.to - n),
-          };
-        }
-        return {
-          changes: [
-            { from: range.from, insert: wrap },
-            { from: range.to, insert: wrap },
-          ],
-          range: EditorSelection.range(range.from + n, range.to + n),
-        };
-      }),
-      { userEvent: "input", scrollIntoView: true },
-    );
-    return true;
-  };
+  const cmd = wrapSelection(wrap);
+  return (view) => !current.plain && cmd(view);
 }
 
 const slateKeymap = [

@@ -25,11 +25,13 @@ describe("blocks", () => {
   });
 
   test("paragraphs and headings", () => {
-    expect(adf("# Title\n\nFirst.\n\n### Third level\n\nSetext\n---")).toEqual([
+    expect(adf("# Title\n\nFirst.\n\n### Third level\n\nSetext\n===\n\nNot a heading\n---")).toEqual([
       { type: "heading", attrs: { level: 1 }, content: [text("Title")] },
       para(text("First.")),
       { type: "heading", attrs: { level: 3 }, content: [text("Third level")] },
-      { type: "heading", attrs: { level: 2 }, content: [text("Setext")] },
+      { type: "heading", attrs: { level: 1 }, content: [text("Setext")] },
+      para(text("Not a heading")),
+      { type: "rule" },
     ]);
   });
 
