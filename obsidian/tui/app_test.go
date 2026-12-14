@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,9 +157,21 @@ func TestTabsAndLinks(t *testing.T) {
 		"pic.png":      "not really a picture",
 		"Far.md":       "\xEF\xBB\xBFfar from [[Other]]\r\n",
 	})
+	// Each command runs on a goroutine of its own, so two can open at once.
+	var opening sync.Mutex
 	var launched []string
 	saved := launch
-	launch = func(target string) error { launched = append(launched, target); return nil }
+	launch = func(target string) error {
+		opening.Lock()
+		defer opening.Unlock()
+		launched = append(launched, target)
+		return nil
+	}
+	opened := func() []string {
+		opening.Lock()
+		defer opening.Unlock()
+		return append([]string(nil), launched...)
+	}
 	t.Cleanup(func() { launch = saved })
 
 	h := startApp(t, v, "Home.md")
@@ -248,10 +261,10 @@ func TestTabsAndLinks(t *testing.T) {
 	// A picture and a web address open elsewhere, and other schemes do not.
 	h.do(a.follow(home, slate.Followed{Href: "pic.png", Wiki: true, Embed: true}))
 	h.do(a.follow(home, slate.Followed{Href: "https://example.com/a%20b"}))
-	h.until("the two to be opened", func() bool { return len(launched) == 2 })
-	if !strings.Contains(strings.Join(launched, "|"), filepath.Join(v.Root, "pic.png")) ||
-		!strings.Contains(strings.Join(launched, "|"), "https://example.com/a%20b") {
-		t.Errorf("opened elsewhere: %q", launched)
+	h.until("the two to be opened", func() bool { return len(opened()) == 2 })
+	if all := strings.Join(opened(), "|"); !strings.Contains(all, filepath.Join(v.Root, "pic.png")) ||
+		!strings.Contains(all, "https://example.com/a%20b") {
+		t.Errorf("opened elsewhere: %q", all)
 	}
 	for href, wiki := range map[string]bool{"file:///c:/windows/x.exe": false, "gone.png": true} {
 		if cmd := a.follow(home, slate.Followed{Href: href, Wiki: wiki, Embed: wiki}); cmd != nil || !a.alert {
