@@ -19,7 +19,7 @@ type frame struct {
 
 // frames takes the page's screencast frames until the page or the editor
 // stops.
-func (e *Editor) frames(pg *page, ch <-chan json.RawMessage) {
+func (e *block) frames(pg *page, ch <-chan json.RawMessage) {
 	for {
 		select {
 		case raw := <-ch:
@@ -36,7 +36,7 @@ func (e *Editor) frames(pg *page, ch <-chan json.RawMessage) {
 
 // receive acknowledges and decodes one screencast frame, then signals
 // Updates. The browser sends no further frame until the last is acknowledged.
-func (e *Editor) receive(pg *page, raw json.RawMessage) {
+func (e *block) receive(pg *page, raw json.RawMessage) {
 	var msg struct {
 		Data      []byte `json:"data"`
 		SessionID int    `json:"sessionId"`
@@ -77,7 +77,7 @@ func (e *Editor) receive(pg *page, raw json.RawMessage) {
 
 // Updates signals that the editor's picture changed and Draw has something
 // to return. Signals are merged: one may stand for several changes.
-func (e *Editor) Updates() <-chan struct{} { return e.updates }
+func (e *block) Updates() <-chan struct{} { return e.updates }
 
 // Draw returns the escape sequences that bring the terminal up to date with
 // the editor, or nil when the block already shows the newest frame. It sends
@@ -87,7 +87,7 @@ func (e *Editor) Updates() <-chan struct{} { return e.updates }
 // The host must leave the block's cells alone between calls: text written
 // over a cell erases the image there. After anything else has drawn over
 // the block, call Invalidate and Draw again.
-func (e *Editor) Draw() []byte {
+func (e *block) Draw() []byte {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	f := e.frame
@@ -138,7 +138,7 @@ func (e *Editor) Draw() []byte {
 // the cursor's blink: the cursor hidden or shown again, and nothing else
 // new. A host that does further work after each change of the picture can
 // leave it out then.
-func (e *Editor) Blinked() bool {
+func (e *block) Blinked() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.blinkDrawn
@@ -146,7 +146,7 @@ func (e *Editor) Blinked() bool {
 
 // Invalidate makes the next Draw send the whole block. Call it after the
 // host cleared the screen or drew over the block.
-func (e *Editor) Invalidate() {
+func (e *block) Invalidate() {
 	e.mu.Lock()
 	e.shown = nil
 	e.mu.Unlock()
@@ -155,7 +155,7 @@ func (e *Editor) Invalidate() {
 // SetRect moves and sizes the block. col and row are the terminal cell of
 // its top-left corner, counted from 1. Draw uses the new place at once; the
 // page follows a new size shortly after.
-func (e *Editor) SetRect(col, row, cols, rows int) {
+func (e *block) SetRect(col, row, cols, rows int) {
 	e.mu.Lock()
 	resized := cols != e.cols || rows != e.rows
 	moved := col != e.col || row != e.row
@@ -173,7 +173,7 @@ func (e *Editor) SetRect(col, row, cols, rows int) {
 // learns what the terminal shows after the editor has opened. The next Draw
 // sends the whole block. What the old format drew stays on screen: write
 // Clear first where that format's images lie over the cells.
-func (e *Editor) SetFormat(format func() graphics.Format) {
+func (e *block) SetFormat(format func() graphics.Format) {
 	if format == nil {
 		format = graphics.Sixel
 	}
@@ -184,7 +184,7 @@ func (e *Editor) SetFormat(format func() graphics.Format) {
 
 // Format returns the name of the image format that Draw writes, such as
 // "sixel".
-func (e *Editor) Format() string {
+func (e *block) Format() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.format().Name()
@@ -192,7 +192,7 @@ func (e *Editor) Format() string {
 
 // format returns the editor's image format, which is Sixel until another is
 // set. The caller holds e.mu.
-func (e *Editor) format() graphics.Format {
+func (e *block) format() graphics.Format {
 	if e.enc == nil {
 		e.enc = graphics.Sixel()
 	}
@@ -202,7 +202,7 @@ func (e *Editor) format() graphics.Format {
 // Clear returns the escape sequences that remove the block's image from the
 // terminal, or nil for a format whose image goes when text is written over
 // it, as a Sixel image does. The next Draw sends the whole block.
-func (e *Editor) Clear() []byte {
+func (e *block) Clear() []byte {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.format().InCells() {
@@ -214,7 +214,7 @@ func (e *Editor) Clear() []byte {
 
 // SetCellSize sets the pixel size of one terminal cell. Ask the terminal for
 // it with the escape sequence CSI 16 t.
-func (e *Editor) SetCellSize(width, height int) {
+func (e *block) SetCellSize(width, height int) {
 	if width <= 0 || height <= 0 {
 		return
 	}

@@ -20,7 +20,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -155,8 +154,8 @@ type Options struct {
 type Event interface{ event() }
 
 // Followed says the user clicked a link, or pressed alt+enter with the
-// cursor in one. It is reported only with Options.Follow. The editor opens
-// nothing: the host does.
+// cursor in one. An Editor reports it only with Options.Follow; a Viewer
+// reports every click on a link. The block opens nothing: the host does.
 type Followed struct {
 	// Href is what the link names. For a wiki link it is the text before
 	// the divider, such as "Note", "Note#Heading" or "#Heading". For any
@@ -204,57 +203,19 @@ func (Followed) event()  {}
 func (Restarted) event() {}
 func (Failed) event()    {}
 
-// page is one loaded editor page in a browser.
-type page struct {
-	br      *browser.Browser
-	conn    *browser.Conn
-	target  string
-	sess    string
-	ready   chan struct{} // closed when the page's script has started
-	crashed chan struct{} // closed when the page's process crashed
-
-	readyOnce, crashOnce sync.Once
-}
-
 // Editor is one editing block backed by a page of the shared browser.
 type Editor struct {
-	opts Options
-	pg   atomic.Pointer[page]
-
-	updates  chan struct{}
-	events   chan Event
-	queue    chan func() // calls for the page, carried out in order by work
-	done     chan struct{}
+	block
+	opts     Options
 	modified atomic.Bool
-	close    sync.Once
 
-	// What happened since the last frame, to tell a frame that only blinks
-	// the cursor from one that shows something new.
-	blinked atomic.Bool // the page hid or showed the cursor
-	touched atomic.Bool // a call went to the page or the document changed
-
-	mu           sync.Mutex // guards the fields below
-	col, row     int
-	cols, rows   int
-	cellW, cellH int
-	frame        frame  // the newest frame from the browser
-	shown        []byte // the pixels of the frame last drawn
-	fresh        bool   // a frame since the last Draw showed more than a blink
-	blinkDrawn   bool   // the last Draw sent only a blink
-	enc          graphics.Format
-	click        clickState
-
-	// What a new page needs to look like the old one.
-	theme  map[string]string
+	// What a new page needs to look like the old one. The block's mutex
+	// guards these.
 	render Render
 	target string
 	name   string
-	focus  bool
 	doc    string // the document as the page last sent it
 	head   int    // the cursor's offset in doc
-
-	watchers map[int]func(Event)
-	watchID  int
 
 	rev     uint64 // the revision of the newest change
 	docRev  uint64 // the revision that doc holds
@@ -265,123 +226,20 @@ type Editor struct {
 // New opens an editor. The first editor of a process starts the browser,
 // unless Warm did so before.
 func New(opts Options) (*Editor, error) {
-	e := &Editor{
-		opts:    opts,
-		updates: make(chan struct{}, 1),
-		events:  make(chan Event, 64),
-		queue:   make(chan func(), 1024),
-		done:    make(chan struct{}),
-		col:     max(opts.Col, 1), row: max(opts.Row, 1),
-		cols: opts.Cols, rows: opts.Rows,
-		cellW: opts.CellWidth, cellH: opts.CellHeight,
-		theme: opts.Theme.vars(), render: opts.Render, target: opts.Target, name: opts.Name, focus: true,
-		doc: opts.Markdown,
-	}
-	if e.cols <= 0 {
-		e.cols = 80
-	}
-	if e.rows <= 0 {
-		e.rows = 24
-	}
-	if opts.Format != nil {
-		e.enc = opts.Format()
-	}
-	if e.cellW <= 0 || e.cellH <= 0 {
-		e.cellW, e.cellH = 10, 20
-		if w, h, ok := EnvCellSize(); ok {
-			e.cellW, e.cellH = w, h
-		}
-	}
-
-	br, err := acquire(opts.BrowserPath)
-	if err != nil {
+	e := &Editor{opts: opts, render: opts.Render, target: opts.Target, name: opts.Name, doc: opts.Markdown}
+	at := place{opts.Col, opts.Row, opts.Cols, opts.Rows, opts.CellWidth, opts.CellHeight, opts.Format}
+	if err := e.setup(e, at, opts.Theme, opts.BrowserPath); err != nil {
 		return nil, err
 	}
-	pg, err := e.open(br)
-	if err != nil {
-		release()
-		return nil, err
-	}
-	e.pg.Store(pg)
-	go e.work()
-	go e.watch(pg)
 	return e, nil
 }
 
-// open makes a page in br and loads the editor into it with the document,
-// theme and focus the Editor holds.
-func (e *Editor) open(br *browser.Browser) (*page, error) {
-	target, sess, err := br.OpenPage()
-	if err != nil {
-		return nil, err
-	}
-	pg := &page{
-		br: br, conn: br.Conn, target: target, sess: sess,
-		ready: make(chan struct{}), crashed: make(chan struct{}),
-	}
-	if err := e.load(pg); err != nil {
-		br.ClosePage(target, sess)
-		return nil, err
-	}
-	return pg, nil
-}
+func (e *Editor) html() string { return pageHTML }
 
-// beforeDocument, when a test sets it, runs on each new page before the
-// editor's document is loaded into it.
-var beforeDocument func(pg *page) error
+func (e *Editor) prepare(*page) error { return nil }
 
-func (e *Editor) load(pg *page) error {
-	pg.conn.Handle(pg.sess, "Runtime.bindingCalled", func(raw json.RawMessage) { e.fromPage(pg, raw) })
-	pg.conn.Handle(pg.sess, "Inspector.targetCrashed", func(json.RawMessage) {
-		pg.crashOnce.Do(func() { close(pg.crashed) })
-	})
-	go e.frames(pg, pg.conn.Subscribe(pg.sess, "Page.screencastFrame", 64))
-
-	var tree struct {
-		FrameTree struct {
-			Frame struct {
-				ID string `json:"id"`
-			} `json:"frame"`
-		} `json:"frameTree"`
-	}
-	steps := []struct {
-		method string
-		params any
-		result any
-	}{
-		{"Inspector.enable", nil, nil},
-		{"Page.enable", nil, nil},
-		{"Runtime.enable", nil, nil},
-		{"Runtime.addBinding", map[string]any{"name": "slateHost"}, nil},
-		{"Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil},
-		{"Page.getFrameTree", nil, &tree},
-	}
-	for _, s := range steps {
-		if err := pg.conn.Call(pg.sess, s.method, s.params, s.result); err != nil {
-			return err
-		}
-	}
-	if err := e.resize(pg); err != nil {
-		return err
-	}
-	if beforeDocument != nil {
-		if err := beforeDocument(pg); err != nil {
-			return err
-		}
-	}
-	err := pg.conn.Call(pg.sess, "Page.setDocumentContent",
-		map[string]any{"frameId": tree.FrameTree.Frame.ID, "html": pageHTML}, nil)
-	if err != nil {
-		return err
-	}
-	select {
-	case <-pg.ready:
-	case <-pg.conn.Done():
-		return browser.ErrClosed
-	case <-time.After(15 * time.Second):
-		return errors.New("slate: the editor page did not start")
-	}
-
+// start gives a new page the editor's settings and its document.
+func (e *Editor) start(pg *page) error {
 	e.mu.Lock()
 	settings := map[string]any{"theme": maps.Clone(e.theme), "render": e.render}
 	if e.target != "" {
@@ -405,7 +263,7 @@ func (e *Editor) load(pg *page) error {
 	if e.opts.Assets != nil {
 		settings["assets"] = true
 	}
-	doc, head, focus := e.doc, e.head, e.focus
+	doc, head := e.doc, e.head
 	e.loading, e.revBase = true, e.rev
 	e.mu.Unlock()
 	defer func() {
@@ -418,35 +276,14 @@ func (e *Editor) load(pg *page) error {
 		return err
 	}
 	if doc != "" {
-		if err := e.eval(pg, nil, "slate.setMarkdown", doc, head, true); err != nil {
-			return err
-		}
+		return e.eval(pg, nil, "slate.setMarkdown", doc, head, true)
 	}
-	if err := e.eval(pg, nil, "slate.focus", focus); err != nil {
-		return err
-	}
-	return pg.conn.Call(pg.sess, "Page.startScreencast", map[string]any{"format": "png", "everyNthFrame": 1}, nil)
+	return nil
 }
 
-// resize makes the page as large as the block.
-func (e *Editor) resize(pg *page) error {
-	e.mu.Lock()
-	w, h := e.cols*e.cellW, e.rows*e.cellH
-	e.mu.Unlock()
-	return pg.conn.Call(pg.sess, "Emulation.setDeviceMetricsOverride",
-		map[string]any{"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false}, nil)
-}
-
-// fromPage handles one message from the page's script. It runs on the
-// connection's reading goroutine, so a change is recorded before a later
-// answer from the page reaches its caller.
-func (e *Editor) fromPage(pg *page, raw json.RawMessage) {
-	var call struct {
-		Name    string `json:"name"`
-		Payload string `json:"payload"`
-	}
+// message handles one message from the editor page's script.
+func (e *Editor) message(pg *page, kind string, payload []byte) {
 	var msg struct {
-		Type    string   `json:"type"`
 		ID      int      `json:"id"`
 		Query   string   `json:"query"`
 		Name    string   `json:"name"`
@@ -460,14 +297,10 @@ func (e *Editor) fromPage(pg *page, raw json.RawMessage) {
 		Targets []string `json:"targets"`
 		Width   int      `json:"width"`
 	}
-	if json.Unmarshal(raw, &call) != nil || json.Unmarshal([]byte(call.Payload), &msg) != nil {
+	if json.Unmarshal(payload, &msg) != nil {
 		return
 	}
-	switch msg.Type {
-	case "ready":
-		pg.readyOnce.Do(func() { close(pg.ready) })
-	case "blink":
-		e.blinked.Store(true)
+	switch kind {
 	case "change":
 		e.touched.Store(true)
 		e.mu.Lock()
@@ -554,213 +387,6 @@ func (e *Editor) answerLinked(pg *page, id int, targets []string) {
 	}
 	e.touched.Store(true)
 	e.eval(pg, nil, "slate.resolve", id, missing)
-}
-
-// emit tells the watchers of an event and queues it for the host. A host
-// that reads none loses the oldest news first.
-func (e *Editor) emit(ev Event) {
-	e.mu.Lock()
-	fns := make([]func(Event), 0, len(e.watchers))
-	for _, fn := range e.watchers {
-		fns = append(fns, fn)
-	}
-	e.mu.Unlock()
-	for _, fn := range fns {
-		fn(ev)
-	}
-	for {
-		select {
-		case e.events <- ev:
-			return
-		default:
-		}
-		select {
-		case <-e.events:
-		default:
-		}
-	}
-}
-
-// Events delivers what the editor reports: Changed, Named, Followed, Restarted and Failed. A
-// host need not read it. The channel holds the newest 64 events.
-func (e *Editor) Events() <-chan Event { return e.events }
-
-// Watch calls fn with every event from now on, besides queueing it for
-// Events, and returns a function that ends that. It serves a second
-// observer, such as a program that follows the document from outside the
-// host. fn runs on the editor's own goroutines: it must return quickly and
-// must not call the editor.
-func (e *Editor) Watch(fn func(Event)) (stop func()) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.watchers == nil {
-		e.watchers = map[int]func(Event){}
-	}
-	e.watchID++
-	id := e.watchID
-	e.watchers[id] = fn
-	return func() {
-		e.mu.Lock()
-		delete(e.watchers, id)
-		e.mu.Unlock()
-	}
-}
-
-// work carries out the queued calls one at a time.
-func (e *Editor) work() {
-	for {
-		select {
-		case f := <-e.queue:
-			f()
-		case <-e.done:
-			return
-		}
-	}
-}
-
-// post queues a call that returns nothing to the host. A failure is reported
-// as a Failed event, except when the browser has gone: then a restart is on
-// its way and reports for itself.
-func (e *Editor) post(op string, f func(pg *page) error) {
-	run := func() {
-		if err := f(e.pg.Load()); err != nil && !errors.Is(err, browser.ErrClosed) {
-			e.emit(Failed{Op: op, Err: err})
-		}
-	}
-	e.touched.Store(true)
-	select {
-	case e.queue <- run:
-	case <-e.done:
-	}
-}
-
-// ask queues a call and waits for its result.
-func ask[T any](ctx context.Context, e *Editor, f func(pg *page) (T, error)) (T, error) {
-	type result struct {
-		v   T
-		err error
-	}
-	var zero T
-	ch := make(chan result, 1)
-	run := func() {
-		v, err := f(e.pg.Load())
-		ch <- result{v, err}
-	}
-	e.touched.Store(true)
-	select {
-	case e.queue <- run:
-	case <-e.done:
-		return zero, ErrClosed
-	case <-ctx.Done():
-		return zero, ctx.Err()
-	}
-	select {
-	case r := <-ch:
-		return r.v, r.err
-	case <-e.done:
-		return zero, ErrClosed
-	case <-ctx.Done():
-		return zero, ctx.Err()
-	}
-}
-
-// watch waits for the page to stop and queues its restart.
-func (e *Editor) watch(pg *page) {
-	select {
-	case <-pg.conn.Done():
-	case <-pg.crashed:
-	case <-e.done:
-		return
-	}
-	e.post("restart", func(*page) error {
-		e.restart(pg)
-		return nil
-	})
-}
-
-// restart opens a new page in place of old, in a new browser when the old
-// one has gone.
-func (e *Editor) restart(old *page) {
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
-			case <-e.done:
-				return
-			}
-		}
-		var br *browser.Browser
-		if br, err = replace(old.br, e.opts.BrowserPath); err != nil {
-			continue
-		}
-		if br == old.br {
-			br.ClosePage(old.target, old.sess) // the browser lives; only the page crashed
-		}
-		var pg *page
-		if pg, err = e.open(br); err != nil {
-			continue
-		}
-		e.pg.Store(pg)
-		e.Invalidate()
-		go e.watch(pg)
-		e.emit(Restarted{})
-		return
-	}
-	e.emit(Failed{Op: "restart", Err: err})
-}
-
-// eval calls a function in the page with JSON arguments and decodes its
-// return value into out, which may be nil.
-func (e *Editor) eval(pg *page, out any, fn string, args ...any) error {
-	parts := make([]string, len(args))
-	for i, a := range args {
-		b, err := json.Marshal(a)
-		if err != nil {
-			return err
-		}
-		parts[i] = string(b)
-	}
-	var res struct {
-		Result struct {
-			Value json.RawMessage `json:"value"`
-		} `json:"result"`
-		Exception *struct {
-			Text      string `json:"text"`
-			Exception struct {
-				Description string `json:"description"`
-			} `json:"exception"`
-		} `json:"exceptionDetails"`
-	}
-	err := pg.conn.Call(pg.sess, "Runtime.evaluate", map[string]any{
-		"expression":    fn + "(" + strings.Join(parts, ",") + ")",
-		"returnByValue": true,
-		"awaitPromise":  true,
-	}, &res)
-	if err != nil {
-		return err
-	}
-	if res.Exception != nil {
-		// The description is "Error: the message" and then the stack.
-		msg, _, _ := strings.Cut(res.Exception.Exception.Description, "\n")
-		if msg = strings.TrimPrefix(msg, "Error: "); msg == "" {
-			msg = res.Exception.Text
-		}
-		return fmt.Errorf("%s: %s", strings.TrimPrefix(fn, "slate."), msg)
-	}
-	if out == nil || len(res.Result.Value) == 0 {
-		return nil
-	}
-	return json.Unmarshal(res.Result.Value, out)
-}
-
-// get queues a call of a page function and waits for what it returns.
-func get[T any](ctx context.Context, e *Editor, fn string, args ...any) (T, error) {
-	return ask(ctx, e, func(pg *page) (T, error) {
-		var v T
-		err := e.eval(pg, &v, fn, args...)
-		return v, err
-	})
 }
 
 // Markdown returns the document. It asks the page, after every call made
@@ -990,15 +616,6 @@ func (e *Editor) Modified() bool { return e.modified.Load() }
 // MarkSaved resets Modified.
 func (e *Editor) MarkSaved() { e.modified.Store(false) }
 
-// Focus shows or hides the cursor. Without focus no Markdown syntax is
-// revealed.
-func (e *Editor) Focus(on bool) {
-	e.mu.Lock()
-	e.focus = on
-	e.mu.Unlock()
-	e.post("Focus", func(pg *page) error { return e.eval(pg, nil, "slate.focus", on) })
-}
-
 // SetRender changes how constructs are drawn.
 func (e *Editor) SetRender(r Render) {
 	e.mu.Lock()
@@ -1007,42 +624,6 @@ func (e *Editor) SetRender(r Render) {
 	e.post("SetRender", func(pg *page) error {
 		return e.eval(pg, nil, "slate.configure", map[string]any{"render": r})
 	})
-}
-
-// SetTheme changes colours and fonts. Empty fields keep what they were.
-func (e *Editor) SetTheme(t Theme) {
-	vars := t.vars()
-	e.mu.Lock()
-	maps.Copy(e.theme, vars)
-	e.mu.Unlock()
-	e.post("SetTheme", func(pg *page) error {
-		return e.eval(pg, nil, "slate.configure", map[string]any{"theme": vars})
-	})
-}
-
-// Screenshot returns the editor's current frame as a PNG.
-func (e *Editor) Screenshot(ctx context.Context) ([]byte, error) {
-	return ask(ctx, e, func(pg *page) ([]byte, error) {
-		var res struct {
-			Data []byte `json:"data"`
-		}
-		err := pg.conn.Call(pg.sess, "Page.captureScreenshot", map[string]any{"format": "png"}, &res)
-		return res.Data, err
-	})
-}
-
-// Close closes the editor's page. The browser stops with the last editor,
-// unless Warm keeps it.
-func (e *Editor) Close() error {
-	var err error
-	e.close.Do(func() {
-		close(e.done)
-		if pg := e.pg.Load(); pg != nil {
-			pg.br.ClosePage(pg.target, pg.sess)
-		}
-		err = release()
-	})
-	return err
 }
 
 // EnvCellSize returns the cell size that the environment variable SLATE_CELL

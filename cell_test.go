@@ -57,7 +57,7 @@ func (*loud) Clear(dst []byte, cells graphics.Cells) []byte {
 func (*loud) InCells() bool { return false }
 
 func TestEditorDrawsInItsFormat(t *testing.T) {
-	e := &Editor{col: 3, row: 5, cols: 4, rows: 2, cellW: 10, cellH: 20}
+	e := &Editor{block: block{col: 3, row: 5, cols: 4, rows: 2, cellW: 10, cellH: 20}}
 	if e.Format() != "sixel" || e.Clear() != nil {
 		t.Fatalf("an editor with no format set: %q, clear %q", e.Format(), e.Clear())
 	}

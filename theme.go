@@ -28,8 +28,9 @@ type Theme struct {
 // terminal's own font in front of it to make Theme.MonoFont.
 const MonoFonts = `"Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace`
 
-// vars returns the theme as CSS custom properties.
-func (t Theme) vars() map[string]string {
+// Properties returns the theme as CSS custom properties, by name without the
+// "--sl-" prefix: what the page's configure takes as its theme.
+func (t Theme) Properties() map[string]string {
 	out := map[string]string{}
 	set := func(name, value string) {
 		if value != "" {

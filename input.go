@@ -39,7 +39,7 @@ var keyCodes = map[string]int{
 }
 
 // Key sends a key press to the editor.
-func (e *Editor) Key(k Key) {
+func (e *block) Key(k Key) {
 	down := map[string]any{"type": "rawKeyDown", "key": k.Name, "modifiers": int(k.Mod)}
 	up := map[string]any{"type": "keyUp", "key": k.Name, "modifiers": int(k.Mod)}
 
@@ -137,7 +137,7 @@ var buttonBits = [...]int{0, 1, 4, 2}
 
 // Mouse sends a mouse event to the editor. A terminal reports the mouse per
 // cell, so the event is placed at the centre of the cell.
-func (e *Editor) Mouse(m Mouse) {
+func (e *block) Mouse(m Mouse) {
 	if m.Button < NoButton || m.Button > RightButton {
 		return
 	}

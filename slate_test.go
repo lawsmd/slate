@@ -19,7 +19,7 @@ func solid(w, h int, c byte) frame {
 }
 
 func TestDrawSendsOnlyChangedRows(t *testing.T) {
-	e := &Editor{col: 3, row: 5, cols: 4, rows: 3, cellW: 2, cellH: 6}
+	e := &Editor{block: block{col: 3, row: 5, cols: 4, rows: 3, cellW: 2, cellH: 6}}
 	if e.Draw() != nil {
 		t.Fatal("Draw before the first frame should return nil")
 	}
@@ -56,7 +56,7 @@ func TestDrawSendsOnlyChangedRows(t *testing.T) {
 
 func TestDrawCropsAFrameLargerThanTheBlock(t *testing.T) {
 	// A frame from before a resize can be larger than the block is now.
-	e := &Editor{col: 1, row: 1, cols: 2, rows: 1, cellW: 2, cellH: 6}
+	e := &Editor{block: block{col: 1, row: 1, cols: 2, rows: 1, cellW: 2, cellH: 6}}
 	e.frame = solid(8, 18, 10)
 	if out := string(e.Draw()); !strings.Contains(out, `"1;1;4;6`) {
 		t.Fatalf("the image should be cropped to 4 by 6 pixels: %q", out)
@@ -64,7 +64,7 @@ func TestDrawCropsAFrameLargerThanTheBlock(t *testing.T) {
 }
 
 func TestThemeVars(t *testing.T) {
-	got := Theme{Background: "#000", FontSize: 14, Vars: map[string]string{"warning": "#ff0"}}.vars()
+	got := Theme{Background: "#000", FontSize: 14, Vars: map[string]string{"warning": "#ff0"}}.Properties()
 	want := map[string]string{"bg": "#000", "size": "14px", "warning": "#ff0"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -217,7 +217,7 @@ func browserTest(t *testing.T) {
 }
 
 // awaitEvent returns the next event of type T, or fails after a wait.
-func awaitEvent[T Event](t *testing.T, ed *Editor) T {
+func awaitEvent[T Event](t *testing.T, ed interface{ Events() <-chan Event }) T {
 	t.Helper()
 	timeout := time.After(30 * time.Second)
 	for {
@@ -644,7 +644,7 @@ func TestListItemsWrapUnderTheirText(t *testing.T) {
 }
 
 func TestDrawTellsABlinkFromNewContent(t *testing.T) {
-	e := &Editor{col: 1, row: 1, cols: 4, rows: 3, cellW: 2, cellH: 6}
+	e := &Editor{block: block{col: 1, row: 1, cols: 4, rows: 3, cellW: 2, cellH: 6}}
 	frame := func(c byte, blinked, touched bool) {
 		e.blinked.Store(blinked)
 		e.touched.Store(touched)
