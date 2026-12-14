@@ -1,0 +1,40 @@
+From: Grace Hopper <grace@harbour.example>
+To: committee@harbour.example
+Cc: Ada Lovelace <ada@example.com>
+Subject: =?iso-2022-jp?B?GyRCMnE1RE8/GyhC?= minutes
+Date: Wed, 04 Mar 2026 09:00:00 +0900
+Message-ID: <report-9@harbour.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mix-1"
+
+--mix-1
+Content-Type: text/html; charset=utf-8
+
+<html><body>
+<p>Dear all,</p>
+<p>The minutes are attached. The photograph below is of the new pontoon.</p>
+<p>Regards,<br>Grace</p>
+</body></html>
+
+--mix-1
+Content-Type: application/pdf; name="minutes.pdf"
+Content-Disposition: attachment; filename="minutes.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgbm90IGEgcmVhbCBkb2N1bWVudA==
+--mix-1
+Content-Type: image/png; name="pontoon.png"
+Content-Disposition: inline; filename="pontoon.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAMgAAABQCAIAAADTD63nAAAA8ElEQVR42u3YsQkAIAxFwUzkOg7l
+vCJYZQljk4PXfzBXGftc6XnhCQSWwBJYElgCS2BJYAksgSWBJbAElgSWwBJYElgCS2BJYAksgSWB
+JbAElgSWwBJYElgCS2CptLFmdWCBBZbAAgsssMACS2CBBdb/XbDAAgsssASWA4MFFlhgCSyBBRZY
+YPmJBgsssMACCyywwAILLLDAAgsssMACCyywwAILLLDAAgsssMACy0PbBcuBwQILLLDsguXAYIEF
+Flh2wXJgsMACCyy7YDkwWGA1heWh7YJlFywHBstD2wXLLlgODJaHtguWXbAcuMFuAoxcRAm80qDI
+AAAAAElFTkSuQmCC
+--mix-1
+Content-Type: text/plain; charset=utf-8
+
+Sent from the harbour office.
+--mix-1--

@@ -28,6 +28,7 @@ func TestRoute(t *testing.T) {
 		{"read", "read", ""},
 		{"edit|-new|text|7", "edit", "-new|text|7"},
 		{"shot|-o|out.png|file.md", "shot", "-o|out.png|file.md"},
+		{"mail|-remote|letter.eml", "mail", "-remote|letter.eml"},
 		// A file named after a command has an extension, so the two differ.
 		{"edit.md", "open", "edit.md"},
 	} {

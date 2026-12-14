@@ -70,5 +70,5 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
-      - name: The committed page is the built one
-        run: git diff --exit-code dist/index.html
+      - name: The committed pages are the built ones
+        run: git diff --exit-code dist/index.html dist/mail.html

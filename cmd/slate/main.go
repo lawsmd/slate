@@ -17,7 +17,12 @@ const usage = `usage:
   slate FOLDER                 open an Obsidian vault, starting with a
                                search for the note to open
   slate comment [-o out.json]  write a comment; ctrl+s prints it as ADF
-  slate shot [flags] file.md   render a file to a PNG, without a terminal
+  slate shot [flags] file.md   render a file to a PNG, without a terminal;
+                               an .eml file is rendered as mail
+  slate mail [-remote] FILE.eml
+                               show a mail message; r shows its pictures on
+                               the web, a click on a link and then enter
+                               opens it, ctrl+q quits
 
 for the editors open in any program on this machine:
   slate ls [-json]             list them
@@ -51,7 +56,7 @@ func route(args []string) (command string, rest []string) {
 		return "help", nil
 	case "guide":
 		return "guide", nil
-	case "comment", "shot", "ls", "read", "edit", "watch":
+	case "comment", "shot", "mail", "ls", "read", "edit", "watch":
 		return first, args[1:]
 	}
 	return "open", args
@@ -67,6 +72,8 @@ func main() {
 		err = comment(args)
 	case "shot":
 		err = shot(args)
+	case "mail":
+		err = mailCmd(args)
 	case "ls":
 		err = list(args)
 	case "read":

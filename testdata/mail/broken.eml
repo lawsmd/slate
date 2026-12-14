@@ -1,0 +1,17 @@
+From: someone
+To: ada@example.com
+Subject: half a message
+X-Odd
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="cut"
+
+--cut
+Content-Type: text/plain; charset=shift_jis
+Content-Transfer-Encoding: base64
+
+jWCCzI6WlrGPioKpgueBQg==
+--cut
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAA@@@

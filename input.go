@@ -136,7 +136,8 @@ var buttonNames = [...]string{"none", "left", "middle", "right"}
 var buttonBits = [...]int{0, 1, 4, 2}
 
 // Mouse sends a mouse event to the editor. A terminal reports the mouse per
-// cell, so the event is placed at the centre of the cell.
+// cell, so the event is placed at the centre of the cell. A Viewer looks
+// for a link through the whole of that cell.
 func (e *block) Mouse(m Mouse) {
 	if m.Button < NoButton || m.Button > RightButton {
 		return

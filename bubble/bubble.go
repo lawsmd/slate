@@ -70,9 +70,26 @@ type ownMsg struct {
 // own marks a message as this model's.
 func (m *Model) own(msg tea.Msg) tea.Msg { return ownMsg{m: m, msg: msg} }
 
-// Model is the editor block. Create it with New and use it by pointer.
+// shown is what the block draws: an editor or a mail viewer.
+type shown interface {
+	Updates() <-chan struct{}
+	Draw() []byte
+	Blinked() bool
+	Invalidate()
+	SetRect(col, row, cols, rows int)
+	SetCellSize(width, height int)
+	SetFormat(format func() graphics.Format)
+	SetTheme(t slate.Theme)
+	Key(k slate.Key)
+	Mouse(m slate.Mouse)
+	Selected(cut bool) <-chan string
+	Close() error
+}
+
+// Model is the block: an editor, or a mail viewer. Create it with Open or
+// OpenViewer, or with New, and use it by pointer.
 type Model struct {
-	ed         *slate.Editor
+	ed         shown
 	x, y, w, h int // the rectangle in window cells, counted from 0
 	done       chan struct{}
 	dragging   slate.MouseButton
@@ -94,15 +111,15 @@ type Model struct {
 	notice     string                 // shown in place of the image where the terminal shows none
 
 	// Set by Open, which made the editor and chose the painter.
-	owned     bool          // Close closes the editor Open made and the host's painter
-	first     *slate.Editor // the editor Open made
-	closeHost func()        // closes the painter Open chose
-	mute      bool          // the host answers no colour query
-	term      Terminal      // the terminal whose settings are read; no Theme when none is known
-	host      string        // the name of the host the program runs in, or empty
-	terminal  slate.Theme   // as last read from the terminal's settings
-	reported  slate.Theme   // the colours the terminal itself reported
-	custom    slate.Theme   // the host's own theme, kept on top of the terminal's
+	owned     bool        // Close closes the editor Open made and the host's painter
+	first     shown       // the editor or viewer that Open or OpenViewer made
+	closeHost func()      // closes the painter Open chose
+	mute      bool        // the host answers no colour query
+	term      Terminal    // the terminal whose settings are read; no Theme when none is known
+	host      string      // the name of the host the program runs in, or empty
+	terminal  slate.Theme // as last read from the terminal's settings
+	reported  slate.Theme // the colours the terminal itself reported
+	custom    slate.Theme // the host's own theme, kept on top of the terminal's
 }
 
 // New wraps an editor. The caller still owns the editor and closes it, and
@@ -110,15 +127,21 @@ type Model struct {
 // has no reason to do it by hand.
 func New(ed *slate.Editor) *Model { return newModel(ed, true) }
 
-func newModel(ed *slate.Editor, linked bool) *Model {
+func newModel(ed shown, linked bool) *Model {
 	m := &Model{ed: ed, paint: stdout{}, done: make(chan struct{})}
 	// Other programs of this user can read and edit the document through
 	// package link, unless SLATE_LINK=0 is set. They cannot save or send it.
-	if linked && link.Enabled() {
-		m.reg, _ = link.Register(ed, link.Info{})
+	// A mail viewer is not listed: a message is not a document to edit.
+	if doc, ok := ed.(*slate.Editor); ok && linked && link.Enabled() {
+		m.reg, _ = link.Register(doc, link.Info{})
 	}
 	return m
 }
+
+// NewViewer wraps a mail viewer as New wraps an editor. The caller still
+// owns the viewer and closes it. OpenViewer does all of that for a host that
+// has no reason to do it by hand.
+func NewViewer(v *slate.Viewer) *Model { return newModel(v, false) }
 
 // Describe tells programs that reach the editor through package link what
 // the document is, such as "comment on PROJ-123", and whatever else helps
@@ -141,8 +164,8 @@ func (m *Model) Through(p Painter) {
 }
 
 // Close stops the model's waiting commands. With a detached painter it also
-// removes the image, which would stay behind. It closes the editor only for
-// a model that Open made.
+// removes the image, which would stay behind. It closes the editor or the
+// viewer only for a model that Open or OpenViewer made.
 func (m *Model) Close() {
 	defer func() {
 		if m.owned {
@@ -390,7 +413,7 @@ func (m *Model) EditorOptions(opts slate.Options) slate.Options {
 }
 
 // dress gives an editor the colours and text size the block has now.
-func (m *Model) dress(ed *slate.Editor) {
+func (m *Model) dress(ed shown) {
 	if m.owned {
 		ed.SetTheme(m.terminal)
 		ed.SetTheme(m.reported)
@@ -409,7 +432,15 @@ func (m *Model) dress(ed *slate.Editor) {
 // and pastes go to ed from now on. The editor shown before keeps its
 // document, cursor and undo history, and Show brings it back. A host takes
 // the focus from an editor it hides, which stops its cursor from blinking.
-func (m *Model) Show(ed *slate.Editor) tea.Cmd {
+func (m *Model) Show(ed *slate.Editor) tea.Cmd { return m.show(ed) }
+
+// ShowViewer makes the block draw a mail viewer in place of what it shows,
+// as Show does with an editor. A mail program keeps one block for the
+// message it shows and the editor it writes a reply in, and changes between
+// them. NewViewer and ViewerOptions make a viewer that fits the block.
+func (m *Model) ShowViewer(v *slate.Viewer) tea.Cmd { return m.show(v) }
+
+func (m *Model) show(ed shown) tea.Cmd {
 	if ed == m.ed {
 		return nil
 	}
@@ -594,7 +625,9 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 			return tea.Raw(requestCellSize)
 		}
 	case tea.PasteMsg:
-		m.ed.Paste(msg.Content)
+		if ed, ok := m.ed.(*slate.Editor); ok {
+			ed.Paste(msg.Content)
+		}
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	case tea.MouseClickMsg:
@@ -610,6 +643,11 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 	case tea.MouseMotionMsg:
 		if m.dragging != slate.NoButton {
 			m.mouse(msg.X, msg.Y, m.dragging, slate.Motion, msg.Mod)
+		} else if _, mail := m.ed.(*slate.Viewer); mail && m.Contains(msg.X, msg.Y) {
+			// A viewer says which link the mouse is over: see slate.Hovered.
+			// A terminal reports the mouse without a button held only where
+			// the host asks for every motion.
+			m.mouse(msg.X, msg.Y, slate.NoButton, slate.Motion, msg.Mod)
 		}
 	case tea.MouseWheelMsg:
 		if m.Contains(msg.X, msg.Y) {
@@ -716,7 +754,9 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 
 	switch key, text, ok := translate(k); {
 	case text != "":
-		m.ed.Paste(text)
+		if ed, isEditor := m.ed.(*slate.Editor); isEditor {
+			ed.Paste(text)
+		}
 	case ok:
 		m.ed.Key(key)
 	}

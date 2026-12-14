@@ -3,6 +3,7 @@
 This is the guide for putting a slate editor inside another terminal application. It
 assumes a Go program on Bubble Tea v2 (`charm.land/bubbletea/v2`). `examples/embed/main.go`
 is a complete host in about 150 lines and follows this guide step by step.
+"Showing an email" covers the block that shows a mail message.
 
 ## Division of work
 
@@ -267,6 +268,187 @@ shown before keeps its text, cursor and undo history, and `Show` brings it back.
 `Focus(false)` on an editor when it is hidden, which stops its cursor from blinking, and
 close each editor from `NewEditor` yourself: `block.Close()` closes only the one `Open`
 made. One painter, and inside Herdr one helper process, serves every editor.
+
+## Showing an email
+
+`bubble.OpenViewer` makes a block that shows one mail message at a time, read-only: HTML
+with its CSS, tables and pictures, or plain text.
+
+```go
+fetcher := &mail.Fetcher{}
+block, err := bubble.OpenViewer(bubble.ViewerConfig{
+    ViewerOptions: slate.ViewerOptions{Remote: fetcher.Fetch}, // optional: pictures on the web
+})
+defer block.Close()        // closes the viewer too
+v := block.Viewer()
+
+msg, err := mail.Parse(r)  // a message as it arrived: headers and MIME parts
+v.Show(msg.View())         // replaces the message shown
+```
+
+The block is wired as an editor's block is: `Init`, `Update`, `View`, `SetRect`, `Cover`
+and `Close`, with every unconsumed message passed to `Update`. The checklist below holds
+for it. `block.Editor()` returns nil while the block shows a viewer, and `slate ls` does
+not list a viewer.
+
+`cmd/slate/mail.go` is a complete host in about 300 lines. `slate mail FILE.eml` runs it,
+and `slate shot -o out.png FILE.eml` renders a message to a PNG with no terminal. The
+messages in `testdata/mail/` are fixtures for both. Gmail saves a real message as an
+`.eml` file with "Download message".
+
+### slate.Message
+
+`Show` takes a `slate.Message`. `mail.Message.View()` makes one, and a host with its own
+MIME parser fills one in itself:
+
+| Field | Contents |
+| --- | --- |
+| `HTML` | the `text/html` body as the sender wrote it, in UTF-8. Empty shows `Text`. |
+| `Text` | the `text/plain` body |
+| `Flowed`, `DelSp` | the `format=flowed` and `delsp=yes` parameters of the plain body |
+| `Part` | returns a picture that came with the message, by the Content-ID the HTML names in a `cid:` address |
+| `Remote` | shows the message's pictures on the web from the start, for a sender the user trusts |
+
+Plain text is drawn in the terminal's colours and font. Quoted lines are indented by
+their depth with a rule at the left, addresses are links, and the signature after `-- `
+is dimmed.
+
+The viewer shows at most `slate.MaxMessage` bytes (8 MB) of a body and 400 pictures of
+one message. `Loaded.Truncated` reports a body that was cut.
+
+### Package mail
+
+`mail.Parse` reads a message of up to 64 MB and 500 MIME parts. It decodes
+quoted-printable and base64, converts each text part to UTF-8, and reads around what is
+malformed. `mail.Message.Problems` lists what it read around. The fields a client shows
+around the block:
+
+- `Subject`, `From`, `To`, `Cc`, `Bcc`, `ReplyTo`, `Date`, `ID`, and `Header` for every
+  other header field.
+- `Parts`: the files and pictures of the message, each with `Name`, `Type`, `Data`,
+  `Inline` and `Embedded`. A part with `Embedded` set is a picture the HTML shows. The
+  others are the attachments to list.
+- `HTML` and `Text`, for a search index or a quoted reply. `HTML` is as the sender wrote
+  it: show it in a viewer and nowhere else.
+
+Nothing in `slate` or `bubble` imports `mail`. A host that does not use it does not
+link `enmime`.
+
+### Events
+
+`v.Events()` delivers these. Read it in a command, as `cmd/slate/mail.go` does in
+`waitEvent`.
+
+| Event | Meaning |
+| --- | --- |
+| `slate.Loaded` | The message is on screen with every picture it may show. `Blocked` counts the pictures on the web that were left out, `Failed` the pictures that could not be read, and `Background` is the colour behind the message. Reported again after `LoadRemote`. |
+| `slate.Followed` | The user clicked a link. `Href` is its address and `Text` its text. The viewer opens nothing. |
+| `slate.Hovered` | The mouse is over a link to `Href`, or has left it when `Href` is empty. |
+| `slate.Scrolled` | The view is `View` pixels of a message `Height` tall, from `Top` down. |
+| `slate.Blocked` | The browser tried to load `URL` and was stopped. A host can ignore it. |
+| `slate.Restarted` | The browser stopped and was started again. A message that was on screen is shown again. |
+| `slate.Failed` | With `Op` `"show"`, the message brought its page down or was not drawn within 20 seconds, and the block is empty. With `Op` `"restart"`, the viewer is of no further use. |
+
+A link's text can misstate its address. Show `Hovered.Href` in a status line, and ask
+before opening `Followed.Href`: `cmd/slate/mail.go` opens `http`, `https` and `mailto`
+addresses after a second key press and refuses every other scheme.
+
+### Keys and the mouse
+
+The viewer scrolls on the arrow keys, PageUp, PageDown, Home, End, Space and
+Shift+Space. Ctrl+A selects the whole message, and the block copies the selection to the
+clipboard on Ctrl+C. The viewer ignores every other key and every paste. A host takes
+its own keys (reply, archive, next message) in its `Update` and passes on the rest.
+
+The wheel scrolls, a drag selects text, and a click on a link reports `Followed`. For
+`Hovered`, the host's `tea.View` needs `MouseMode: tea.MouseModeAllMotion`. With
+`tea.MouseModeCellMotion` a terminal reports the mouse only while a button is held.
+
+A terminal reports the mouse by the cell, and the viewer places it at the middle of that
+cell. A link in the small type of a footer is lower than a cell, and the middle of its
+cell is often between two lines. When the middle is on no link, the viewer takes the
+link nearest to it inside the same cell, for `Hovered` and for a click alike. Where two
+such links share a cell, `Hovered.Href` says which one a click would follow. The viewer
+learns the size of a cell from `ViewerOptions` and from `SetCellSize`, which `bubble`
+calls.
+
+`v.Text(ctx)` returns the message's text as shown, and `v.Copy(ctx)` the selected text.
+`v.Links(ctx)` returns the links of the message in its order, each an `Anchor` with the
+address and the text the link shows. A host uses it to find a link without a click, such
+as the one that leaves a mailing list. The sender wrote both fields: show the address,
+and treat the text as a claim about it.
+
+### Pictures on the web
+
+A picture on the web tells its server that the message was opened, when, and from which
+address. The viewer leaves such pictures out until the host allows them for the message
+shown:
+
+- `Loaded.Blocked` is the number left out. A dashed outline marks the place of each
+  `img` among them.
+- `v.LoadRemote()` shows them for the message on screen. The next `Show` starts with
+  them left out again.
+- `Message.Remote` shows them from the start.
+- `ViewerOptions.Remote` does the fetching. With nil the viewer shows no picture from
+  the web. `mail.Fetcher` sends no cookie and no `Referer`, limits the time and size of
+  a fetch, and refuses an address of this machine or of a private network.
+
+A picture one pixel large is removed and never fetched.
+
+### Untrusted content
+
+The viewer treats a message as untrusted:
+
+- It removes scripts, frames, forms, event handlers and media before the message is
+  shown, and shows the message in a frame that runs no script.
+- The browser loads nothing for a message. The page's content policy allows only
+  pictures the page already holds, and slate fails every request the browser still
+  makes. slate also starts the browser with a proxy address that nothing listens on,
+  which holds for the editors of the same process too. An editor loads nothing from the
+  web either.
+- Go decodes each picture, scales it to the block's width and sends the page one still
+  frame. An animated GIF shows its first frame.
+- CSS animations, transitions and `position: fixed` are taken out. A message that moved
+  would make the block draw without end.
+
+### Colours and size
+
+An HTML message is shown in its own colours, on white unless it sets a background.
+`block.Background()` returns the colour behind the message once `Loaded` has arrived.
+Read it then and paint the cells around the block to match.
+
+A message's sizes follow the terminal's text size. `ViewerOptions.Zoom` and `v.SetZoom`
+scale it further. A message wider than the block is shrunk to fit, to 60% at most, and
+past that the block shows its left part.
+
+### A message and a reply in one block
+
+One block can hold the message and the editor for the reply:
+
+```go
+ed, err := block.NewEditor(slate.Options{Target: "markdown", Markdown: quoted})
+cmd := block.Show(ed)        // the block draws the editor
+cmd = block.ShowViewer(v)    // and the message again
+```
+
+`block.NewViewer(opts)` makes a second viewer with the block's size and colours, and
+`block.ViewerOptions(opts)` fills in those fields for a `slate.NewViewer` called in a
+command. The host closes what it made with `NewEditor` and `NewViewer`. `block.Close()`
+closes the viewer that `OpenViewer` made. One viewer is enough for a client that shows
+one message at a time: call `Show` for each message the user selects.
+
+### Not built yet
+
+- A dark mode for HTML mail. A message with a white background stays white in a dark
+  terminal.
+- Photographs show bands of colour: the Sixel encoder picks 256 colours for each region
+  it draws and does not dither.
+- Collapsing quoted replies, searching in a message, moving between links with the
+  keyboard, and scrolling sideways.
+- Calendar invitations, S/MIME and PGP, and `winmail.dat`. `mail.Parse` lists these as
+  parts and reads nothing in them.
+- An entry for an open message in `slate ls` and `slate read`.
+- Converting a reply written in the editor to HTML for sending.
 
 ## Still pictures
 

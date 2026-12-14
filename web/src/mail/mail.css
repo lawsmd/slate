@@ -1,0 +1,27 @@
+:root {
+  /* As in ../style.css: colours derived from the background and foreground follow a theme that sets only those two. */
+  --sl-bg: #1a1b26;
+  --sl-fg: #c0caf5;
+  --sl-dim: color-mix(in srgb, var(--sl-fg) 52%, var(--sl-bg));
+  --sl-accent: #7aa2f7;
+  --sl-border: color-mix(in srgb, var(--sl-fg) 22%, var(--sl-bg));
+  --sl-selection: color-mix(in srgb, var(--sl-accent) 38%, var(--sl-bg));
+  --sl-font: "Segoe UI", system-ui, sans-serif;
+  --sl-mono: "Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --sl-size: 15px;
+}
+
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--sl-bg); }
+#root { position: relative; height: 100%; }
+
+/* The message. A frame shows through to its own background wherever the message sets none:
+   white for an HTML message, as mail programs show it, and the theme's for plain text. */
+#frame { display: block; width: 100%; height: 100%; border: 0; background: var(--sl-bg); }
+#frame.sl-html { background: #fff; }
+
+/* Shows where the view is in a message taller than the block. It does not take the mouse. */
+.sl-scrollbar { position: absolute; top: 4px; right: 3px; bottom: 4px; width: 7px; z-index: 5;
+  border-radius: 4px; background: var(--sl-border); pointer-events: none; display: none; }
+.sl-scrollbar-thumb { width: 100%; border-radius: 4px; background: var(--sl-fg); opacity: 0.7; }
+.sl-html + .sl-scrollbar { background: rgb(0 0 0 / 12%); }
+.sl-html + .sl-scrollbar .sl-scrollbar-thumb { background: #000; opacity: 0.45; }

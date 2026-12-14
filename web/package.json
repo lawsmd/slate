@@ -19,6 +19,7 @@
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.1",
     "codemirror": "^6.0.2",
+    "dompurify": "^3.5.1",
     "flourite": "^1.3.0"
   },
   "devDependencies": {

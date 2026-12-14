@@ -82,6 +82,8 @@ slate file.md                    # edit a file; ctrl+s saves, ctrl+q quits
 slate path/to/vault              # open an Obsidian vault, starting with the note search
 slate comment -o out.json        # write a comment; ctrl+s writes it as ADF
 slate shot -o out.png file.md    # render to a PNG without a terminal
+slate mail letter.eml            # show a mail message; r shows its pictures on the web
+slate shot -o out.png letter.eml # render a mail message to a PNG
 ```
 
 `slate FILE` opens a Markdown file (`.md`, `.markdown`) or a text file (`.txt`). A path
@@ -120,6 +122,14 @@ prepend_rules = [
 
 With `SLATE_KEYLOG` set to a file path, `slate` writes there each key press as the
 terminal reported it.
+
+`slate mail FILE.eml` shows a mail message as its sender designed it: HTML with CSS,
+tables and the pictures that came with it, or plain text. The arrow keys, PageUp,
+PageDown, Home, End and Space scroll. The message's pictures on the web are left out
+until `r` is pressed, or from the start with `-remote`. A click on a link shows its
+address in the status line, and Enter then opens it. `ctrl+q` quits. The mail viewer is
+a block for a mail program to embed: [EMBEDDING.md](EMBEDDING.md) describes it under
+"Showing an email".
 
 ## Obsidian vaults
 
@@ -215,7 +225,7 @@ Every editor of a process is a page in one browser. The first `New` starts the b
 (about 0.8 s measured) unless `Warm` did so earlier; a second editor opens in about 0.3 s.
 slate starts the browser with a proxy address that nothing listens on, and its pages
 load nothing from the web. A picture reaches a page through the host: `Options.Assets`
-for a document.
+for a document, and `Message.Part` and `ViewerOptions.Remote` for a mail message.
 
 `Key`, `Mouse`, `Paste`, `Focus`, `SetRect`, `SetCellSize`, `SetTheme`, `SetRender`,
 `SetTarget` and `SetMarkdown` return at once. slate sends them to the page in the order
@@ -516,14 +526,17 @@ attachments (`web/src/targets/jira-import.ts`).
 
 | Path | Contents |
 | --- | --- |
-| `slate.go`, `draw.go`, `input.go`, `theme.go` | the `Editor` |
+| `slate.go`, `theme.go` | the `Editor` |
+| `viewer.go` | the `Viewer`, which shows a mail message |
+| `block.go`, `draw.go`, `input.go` | what an `Editor` and a `Viewer` share: the page, its frames, drawing, keys and the mouse |
+| `mail/` | reads a mail message with its MIME parts for a `Viewer`, and fetches its pictures from the web |
 | `pool.go` | the browser that a process's editors share |
 | `wt.go` | colours and font from Windows Terminal's settings |
 | `browser/` | finds and starts a Chromium browser, DevTools protocol over a pipe |
 | `browser/browsertest/` | the check that tests which start a browser share |
 | `graphics/` | the image formats a block can draw in; Sixel is the one there is |
 | `sixel/` | colour quantiser and Sixel encoder |
-| `bubble/` | Bubble Tea v2 adapter: `Open`, the block, its painters, the hosts and terminals it knows, `Show` for several editors in one block, and `OpenPicture` for a still picture |
+| `bubble/` | Bubble Tea v2 adapter: `Open`, the block, its painters, the hosts and terminals it knows, `Show` for several editors in one block, `OpenViewer` for a mail message, and `OpenPicture` for a still picture |
 | `examples/embed/` | a small host with a comment box in a panel |
 | `EMBEDDING.md` | how to put a block in another program |
 | `link/` | reading and editing open editors from another program |
@@ -532,14 +545,16 @@ attachments (`web/src/targets/jira-import.ts`).
 | `internal/textfile/` | reading, saving and renaming a text file with its line endings kept |
 | `internal/picture/` | decodes a picture and scales it to the width a page shows it at |
 | `internal/launch/` | opens a file or an address in the system's program for it |
+| `testdata/mail/` | mail messages for the tests and for `slate mail` |
 | `herdr/` | draws from inside a Herdr pane; the helper that writes around Herdr is for Windows |
 | `PORTING.md` | what is ready for macOS and Linux, and what is left |
 | `.github/workflows/test.yml` | the tests on Windows, Linux and macOS runners |
 | `term/` | raw terminal access, used by the bench |
 | `web/` | the editor page: CodeMirror 6, live preview |
 | `web/src/targets/` | one file per downstream format |
-| `web/dist/index.html` | the built page, embedded in the Go package |
-| `cmd/slate/` | the `slate` command: the file editor, the start of the vault's app, a demo comment box, and the `ls`, `read`, `edit` and `watch` commands |
+| `web/src/mail/` | the mail viewer's page: the sanitiser, the CSS rewriter and plain-text layout |
+| `web/dist/index.html`, `web/dist/mail.html` | the built pages, embedded in the Go package |
+| `cmd/slate/` | the `slate` command: the file editor, the start of the vault's app, a demo comment box, the mail reader, and the `ls`, `read`, `edit` and `watch` commands |
 | `cmd/slate-bench/` | latency test |
 | `cmd/slate-probe/` | experiments for drawing under a multiplexer |
 

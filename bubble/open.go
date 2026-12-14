@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/lawsmd/slate"
+	"github.com/lawsmd/slate/graphics"
 	"github.com/lawsmd/slate/link"
 )
 
@@ -55,7 +56,66 @@ type Config struct {
 // several documents makes the others with NewEditor and changes between
 // them with Show.
 func Open(cfg Config) (*Model, error) {
-	paint, host := cfg.Painter, Host{}
+	opts := cfg.Options
+	m, err := open(cfg.Painter, opts.Theme, !cfg.Private, func(terminal slate.Theme, format func() graphics.Format) (shown, error) {
+		opts.Theme = terminal
+		if opts.Format == nil {
+			opts.Format = format
+		}
+		ed, err := slate.New(opts)
+		if err != nil {
+			return nil, err // a nil editor in the interface would not be nil
+		}
+		return ed, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Title != "" || cfg.Meta != nil {
+		m.Describe(cfg.Title, cfg.Meta)
+	}
+	return m, nil
+}
+
+// ViewerConfig describes the block that OpenViewer makes.
+type ViewerConfig struct {
+	// ViewerOptions are the viewer's. Fields set in its Theme win over the
+	// terminal's colours and font.
+	slate.ViewerOptions
+
+	// Painter puts the image on the screen, as in Config.
+	Painter Painter
+}
+
+// OpenViewer makes a mail viewer and its block, as Open makes an editor's:
+// with the painter of the terminal or multiplexer the program runs in, the
+// terminal's colours for plain-text messages, and a notice where the
+// terminal shows no image. Viewer returns the viewer, which shows nothing
+// until its Show is called.
+//
+// The block is used as an editor's is: Init, Update, View, SetRect, Cover
+// and Close. Keys scroll the message and nothing is typed into it. Ctrl+C
+// copies the selected text. The model owns the viewer: Close closes it.
+func OpenViewer(cfg ViewerConfig) (*Model, error) {
+	opts := cfg.ViewerOptions
+	return open(cfg.Painter, opts.Theme, false, func(terminal slate.Theme, format func() graphics.Format) (shown, error) {
+		opts.Theme = terminal
+		if opts.Format == nil {
+			opts.Format = format
+		}
+		v, err := slate.NewViewer(opts)
+		if err != nil {
+			return nil, err
+		}
+		return v, nil
+	})
+}
+
+// open chooses the painter and reads the terminal's theme for a block, and
+// makes what the block shows with them.
+func open(paint Painter, custom slate.Theme, linked bool,
+	make func(terminal slate.Theme, format func() graphics.Format) (shown, error)) (*Model, error) {
+	given, host := paint != nil, Host{}
 	if paint == nil {
 		var err error
 		if paint, host, err = findPainter(); err != nil {
@@ -63,7 +123,7 @@ func Open(cfg Config) (*Model, error) {
 		}
 	}
 	closeHost := func() {}
-	if c, ok := paint.(interface{ Close() }); ok && cfg.Painter == nil {
+	if c, ok := paint.(interface{ Close() }); ok && !given {
 		closeHost = c.Close
 	}
 	// The terminal has no escape sequence that reports its font, and a mute
@@ -77,34 +137,53 @@ func Open(cfg Config) (*Model, error) {
 	if !host.Mute {
 		terminal.Background, terminal.Foreground, terminal.Selection = "", "", ""
 	}
-	opts := cfg.Options
-	custom := opts.Theme
-	opts.Theme = terminal
-	if opts.Format == nil {
-		opts.Format, _ = formatOf(paint)
-	}
+	format, _ := formatOf(paint)
 	if host.Name != "" && host.Pane != nil {
 		link.SetPlace(host.Name, host.Pane())
 	}
-	ed, err := slate.New(opts)
+	ed, err := make(terminal, format)
 	if err != nil {
 		closeHost()
 		return nil, err
 	}
 	ed.SetTheme(custom)
 
-	m := newModel(ed, !cfg.Private)
+	m := newModel(ed, linked)
 	m.owned, m.first, m.closeHost, m.mute, m.terminal, m.custom = true, ed, closeHost, host.Mute, terminal, custom
-	m.paint, m.term, m.host, m.format = paint, term, host.Name, opts.Format
-	if cfg.Title != "" || cfg.Meta != nil {
-		m.Describe(cfg.Title, cfg.Meta)
-	}
+	m.paint, m.term, m.host, m.format = paint, term, host.Name, format
 	return m, nil
 }
 
 // Editor returns the editor the block shows: the one Open made, until Show
-// names another.
-func (m *Model) Editor() *slate.Editor { return m.ed }
+// names another. It is nil while the block shows a mail viewer.
+func (m *Model) Editor() *slate.Editor {
+	ed, _ := m.ed.(*slate.Editor)
+	return ed
+}
+
+// Viewer returns the mail viewer the block shows: the one OpenViewer made,
+// until ShowViewer names another. It is nil while the block shows an editor.
+func (m *Model) Viewer() *slate.Viewer {
+	v, _ := m.ed.(*slate.Viewer)
+	return v
+}
+
+// NewViewer makes a mail viewer for the block to show, as NewEditor makes
+// an editor: one with the block's size, cell size and colours. The caller
+// closes it. ShowViewer puts it on screen.
+func (m *Model) NewViewer(opts slate.ViewerOptions) (*slate.Viewer, error) {
+	return slate.NewViewer(m.ViewerOptions(opts))
+}
+
+// ViewerOptions returns opts with the block's place, size, cell size and
+// colours filled in, as EditorOptions does for an editor.
+func (m *Model) ViewerOptions(opts slate.ViewerOptions) slate.ViewerOptions {
+	of := m.EditorOptions(slate.Options{Format: opts.Format})
+	opts.Col, opts.Row, opts.Cols, opts.Rows = of.Col, of.Row, of.Cols, of.Rows
+	opts.CellWidth, opts.CellHeight = of.CellWidth, of.CellHeight
+	opts.Format, opts.Theme = of.Format, of.Theme
+	return opts
+}
 
 // themeMsg is the theme read again from the terminal's settings.
 type themeMsg slate.Theme
@@ -130,12 +209,21 @@ func (m *Model) watchTheme() tea.Cmd {
 // Background returns the colour behind the editor's text, as "#rrggbb": the
 // one the host set in Options.Theme, or else the terminal's, as the
 // terminal reported it or as its settings give it. It is empty until the
-// colour is known, and for a model that New made.
+// colour is known, and for a model that New made. For a mail viewer it is
+// the colour behind the message shown, once the viewer has reported Loaded:
+// a host reads it again then.
 //
 // A host draws the cells of the block in this colour. The place of the
 // block then has the editor's colour before the image is written, and
 // after it is removed.
 func (m *Model) Background() string {
+	// A message stands on its own colour: white, unless it sets another or
+	// is plain text.
+	if v, ok := m.ed.(*slate.Viewer); ok {
+		if bg := v.Background(); bg != "" {
+			return bg
+		}
+	}
 	for _, t := range []slate.Theme{m.custom, m.reported, m.terminal} {
 		if t.Background != "" {
 			return t.Background

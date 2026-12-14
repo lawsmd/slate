@@ -165,6 +165,9 @@ type Followed struct {
 	Wiki bool
 	// Embed says the link is an embed or an image.
 	Embed bool
+	// Text is the link's text as a Viewer's message shows it, for a host
+	// that asks the user before it opens Href. An Editor leaves it empty.
+	Text string
 }
 
 // Named says the user edited the title to Name, which is never empty. The
