@@ -27,8 +27,18 @@ const tab = Decoration.mark({ class: "sl-tab" });
 const anchorMark = Decoration.replace({ widget: new AnchorWidget() });
 const hangWidgets = { bullet: new BulletWidget(), check: new CheckboxWidget(false) };
 
-/** Puts text in a measuring line as a hanging line shows it: each tab in a box of its own. */
-function fillText(el: HTMLElement, s: string): void {
+/**
+ * Puts text in a measuring line as a hanging line shows it: each tab in a box
+ * of its own, and the first `wide` characters, the line's indent, widened.
+ */
+function fillText(el: HTMLElement, s: string, wide = 0): void {
+  if (wide > 0) {
+    const span = document.createElement("span");
+    span.className = "sl-indent";
+    fillText(span, s.slice(0, wide));
+    el.append(span);
+    s = s.slice(wide);
+  }
   for (const part of s.split(/(\t)/)) {
     if (part !== "\t") {
       el.append(part);
@@ -86,11 +96,27 @@ function build(state: EditorState): DecorationSet {
     const s = doc.sliceString(l.from, to);
     return cfg.quote === "raw" || touches(l.from, l.to) ? s : s.replace(/> ?/g, "");
   };
+  /** How many characters of `before`, shown at the start of line `l`, are its indent. */
+  const indentOf = (l: Line, before: string) => {
+    const ws = /^[ \t]*/.exec(l.text)![0];
+    return before.startsWith(ws) ? ws.length : 0;
+  };
+  /** Widens the indent of line `l`. See .sl-indent in style.css. */
+  const indented = new Set<number>();
+  const markIndent = (l: Line) => {
+    const n = /^[ \t]*/.exec(l.text)![0].length;
+    if (n > 0 && !indented.has(l.from)) {
+      indented.add(l.from);
+      mark(l.from, l.from + n, "sl-indent");
+    }
+  };
   /** Hangs line `l`, whose text starts at `to` after `before`, a widget and `after`. */
   const hang = (l: Line, to: number, before: string, widget: "" | keyof typeof hangWidgets = "", after = "") => {
     if (!before && !widget && !after) return;
-    const em = measure(`${widget}\n${before}\n${after}`, (el) => {
-      fillText(el, before);
+    const wide = indentOf(l, before);
+    markIndent(l);
+    const em = measure(`${wide}\n${widget}\n${before}\n${after}`, (el) => {
+      fillText(el, before, wide);
       if (widget) el.append(hangWidgets[widget].toDOM(undefined as never));
       fillText(el, after);
     });

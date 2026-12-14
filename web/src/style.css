@@ -86,6 +86,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--sl-bg)
 
 #root .sl-bullet { color: var(--sl-dim); }
 #root .sl-list-num { color: var(--sl-dim); }
+/* The indent of a list line, wider by --sl-indent-spacing after each space or tab. A tab's box
+   counts its width in its own spaces, so it takes the spacing too when it holds the indent's box. */
+#root .sl-indent, #root .sl-tab:has(> .sl-indent) { letter-spacing: var(--sl-indent-spacing, 0.3em); }
 #root .sl-check { display: inline-block; box-sizing: border-box; width: 1em; height: 1em; margin-right: 0.15em;
   border: 1.5px solid var(--sl-dim); border-radius: 3px; vertical-align: -0.12em; text-align: center;
   font-size: 0.95em; line-height: 0.85em; cursor: pointer; }
