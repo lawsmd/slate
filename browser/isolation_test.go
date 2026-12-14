@@ -129,12 +129,14 @@ func (p *tab) eval(expr string) string {
 	return string(res.Result.Value)
 }
 
-// until waits for a script expression to have the wanted value.
+// until waits for a script expression to have the wanted value. An
+// expression that throws has no value yet: one that reaches into a frame
+// throws until the frame's document is there.
 func (p *tab) until(expr, want string) {
 	p.t.Helper()
 	var got string
 	for range 100 {
-		if got = p.eval(expr); got == want {
+		if got = p.eval("(() => { try { return " + expr + " } catch (e) { return undefined } })()"); got == want {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
