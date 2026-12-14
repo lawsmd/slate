@@ -77,7 +77,8 @@ show that the image is on screen, so judge the feel with `-manual`.
 ## Command line
 
 ```
-go install ./cmd/slate           # puts slate on the PATH, in Go's bin directory
+go install github.com/lawsmd/slate/cmd/slate@latest   # puts slate on the PATH, in Go's bin directory
+go install ./cmd/slate           # the same, from a clone
 slate file.md                    # edit a file; ctrl+s saves, ctrl+q quits
 slate file.md --browser          # edit the file in a browser tab; slate saves it
 slate path/to/vault              # open an Obsidian vault, starting with the note search
@@ -574,6 +575,8 @@ attachments (`web/src/targets/jira-import.ts`).
 | `testdata/mail/` | mail messages for the tests and for `slate mail` |
 | `herdr/` | draws from inside a Herdr pane; the helper that writes around Herdr is for Windows |
 | `PORTING.md` | what is ready for macOS and Linux, and what is left |
+| `LICENSE` | the MIT licence slate is under |
+| `THIRD-PARTY-NOTICES.md` | the licences of the packages built into the pages; `web/notices.mjs` writes it |
 | `.github/workflows/test.yml` | the tests on Windows, Linux and macOS runners |
 | `term/` | raw terminal access, used by the bench |
 | `web/` | the editor page: CodeMirror 6, live preview |
@@ -601,3 +604,9 @@ and rebuild. Tests: `go test ./...` and `npm test` in `web/`.
 - Mouse clicks arrive per cell.
 - A host that draws in cells (Bubble Tea) writes the image after each frame and needs
   special handling for anything drawn over the block.
+
+## Licence
+
+slate is under the MIT licence: see `LICENSE`. The built pages hold the code of other
+packages, CodeMirror and DOMPurify among them. `THIRD-PARTY-NOTICES.md` lists them with
+their licences.

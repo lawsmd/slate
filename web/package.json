@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "notices": "node notices.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
