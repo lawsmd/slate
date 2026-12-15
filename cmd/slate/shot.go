@@ -65,10 +65,14 @@ func shot(args []string) error {
 		theme, _ = bubble.TerminalTheme()
 	}
 	start := time.Now()
-	ed, err := slate.New(slate.Options{Markdown: string(doc), Target: target, Name: name, Theme: theme,
+	opts := slate.Options{Markdown: string(doc), Target: target, Name: name, Theme: theme,
 		Cols: *cols, Rows: *rows, Mentions: demoMentions,
 		SteadyCursor: true, // the picture does not depend on when it is taken
-	})
+	}
+	if fs.NArg() > 0 {
+		opts.Assets = picturesBeside(fs.Arg(0))
+	}
+	ed, err := slate.New(opts)
 	if err != nil {
 		return err
 	}

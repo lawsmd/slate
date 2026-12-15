@@ -92,6 +92,10 @@ slate shot -o out.png letter.eml # render a mail message to a PNG
 with no file behind it starts an empty document, and the first `ctrl+s` makes the file.
 Any other extension is refused with a message.
 
+A picture in the file's own folder or a folder under it, such as `![map](img/map.png)`,
+shows in the text, scaled down to the pane when it is wider. slate reads PNG, JPEG, GIF,
+WebP and BMP files. A file open in a browser tab shows no pictures.
+
 The editor fills the pane above one status line, in the terminal's own colours. A `.txt`
 file is shown as typed: nothing in it is read as Markdown. `f1` lists the keys. `ctrl+q`
 with unsaved changes asks for a second `ctrl+q`.

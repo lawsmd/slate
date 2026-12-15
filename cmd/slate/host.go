@@ -194,6 +194,7 @@ func (h *host) run(text string) (json.RawMessage, error) {
 		cfg.Target, cfg.Title, cfg.Meta = h.target, filepath.Base(h.path), map[string]string{"file": abs}
 		// The file's name is the title above the text. Editing it renames the file.
 		cfg.Name = textfile.Title(h.path)
+		cfg.Assets = picturesBeside(h.path)
 	}
 	// Open chooses how to draw in this terminal and takes its colours.
 	block, err := bubble.Open(cfg)
