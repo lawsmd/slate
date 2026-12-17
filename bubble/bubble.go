@@ -625,8 +625,12 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 			return tea.Raw(requestCellSize)
 		}
 	case tea.PasteMsg:
-		if ed, ok := m.ed.(*slate.Editor); ok {
+		// A terminal can paste text alone. One with nothing to paste, because
+		// the clipboard holds an image, sends an empty paste.
+		if ed, ok := m.ed.(*slate.Editor); ok && msg.Content != "" {
 			ed.Paste(msg.Content)
+		} else if ok {
+			ed.PasteImage()
 		}
 	case tea.KeyPressMsg:
 		return m.key(msg)
@@ -750,6 +754,13 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 			}
 			return nil
 		}
+	}
+
+	// A terminal that binds ctrl+v sends no key for it, and some then send
+	// nothing at all for an image. alt+v reaches the block in those.
+	if ed, ok := m.ed.(*slate.Editor); ok && k.Code == 'v' && (mod == slate.Ctrl || mod == slate.Alt) && ed.StoresImages() {
+		ed.PasteImage()
+		return nil
 	}
 
 	switch key, text, ok := translate(k); {

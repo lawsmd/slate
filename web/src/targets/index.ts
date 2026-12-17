@@ -20,6 +20,8 @@ import { text } from "./text";
 export interface Source {
   text: string;
   tree: Tree;
+  /** The host keeps the images the document names by a relative path, and sends them along. */
+  stores?: boolean;
 }
 
 /** A document in the form its destination takes. */
@@ -69,7 +71,7 @@ export function target(name: string): Target {
 }
 
 /** Parses text the way the editor does while it shows that target. */
-export function parse(t: Target, text: string): Source {
-  if (t.plain) return { text, tree: Tree.empty };
-  return { text, tree: commonmark.configure(t.syntax).parse(text) };
+export function parse(t: Target, text: string, stores = false): Source {
+  if (t.plain) return { text, tree: Tree.empty, stores };
+  return { text, tree: commonmark.configure(t.syntax).parse(text), stores };
 }

@@ -4,6 +4,20 @@
 import type { SyntaxNode, Tree } from "@lezer/common";
 import type { MarkdownConfig } from "@lezer/markdown";
 
+/**
+ * The file an image names by a path relative to the document, with the
+ * escapes of a URL undone. Null for an address with a scheme or a host.
+ */
+export function fileBeside(href: string): string | null {
+  href = href.replace(/^<|>$/g, "");
+  if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//")) return null;
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+}
+
 const frontmatterOpen = /^---[ \t]*$/;
 const frontmatterClose = /^(---|\.\.\.)[ \t]*$/;
 

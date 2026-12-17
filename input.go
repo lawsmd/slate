@@ -5,6 +5,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lawsmd/slate/clipboard"
 )
 
 // Mod is a set of modifier keys.
@@ -181,6 +183,41 @@ func (e *block) Mouse(m Mouse) {
 // Paste inserts text at the cursor, replacing the selection.
 func (e *Editor) Paste(text string) {
 	e.post("Paste", func(pg *page) error { return e.eval(pg, nil, "slate.paste", text) })
+}
+
+// readImage reads the image on the system clipboard. A test puts its own
+// function here.
+var readImage = clipboard.Image
+
+// StoresImages reports whether the host keeps images the user pastes: it
+// set Options.StoreImage.
+func (e *Editor) StoresImages() bool { return e.opts.StoreImage != nil }
+
+// PasteImage reads the image on the system clipboard, gives it to
+// Options.StoreImage and inserts it at the cursor, on a line of its own. A
+// clipboard with no image, and an image the host could not keep, are
+// reported as Failed with Op "PasteImage". Without StoreImage it does
+// nothing.
+//
+// Keys sent after PasteImage, and an Export asked for after it, wait until
+// the image is in the document.
+func (e *Editor) PasteImage() {
+	if e.opts.StoreImage == nil {
+		return
+	}
+	e.post("PasteImage", func(pg *page) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		mime, data, err := readImage(ctx)
+		if err != nil {
+			return err
+		}
+		name, err := e.opts.StoreImage(ctx, mime, data)
+		if err != nil {
+			return err
+		}
+		return e.eval(pg, nil, "slate.pasteImage", name)
+	})
 }
 
 // Copy returns the selected text. The terminal cannot select text inside the

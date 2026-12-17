@@ -18,6 +18,7 @@ import { blocks } from "./blocks";
 import { applyEdit, editMarks, origin, written, writtenText, type Edit } from "./edits";
 import { anchorPos, follow, setFollow } from "./follow";
 import { notifyHost, resolveHost } from "./host";
+import { imagePaste } from "./imagepaste";
 import { openLanguagePicker } from "./langpicker";
 import { links, linkSource, refreshLinks, retargetLinks, setChecking, setCompleting } from "./links";
 import { liveField } from "./live";
@@ -82,6 +83,9 @@ const closeFence = EditorView.inputHandler.of((view, from, to, text) => {
 /** The target the document is written for. */
 let current: Target = target(defaultTarget);
 
+/** Whether the host keeps images the user pastes. */
+let stores = false;
+
 /** The language the editor parses with. A plain target has none: live.ts and blocks.ts find an empty tree. */
 const language = (tg: Target) =>
   tg.plain
@@ -100,7 +104,7 @@ const lossMarks = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(marks, tr) {
     if (!tr.docChanged && !tr.reconfigured) return marks;
-    const found = current.unsupported?.(parse(current, tr.newDoc.toString())) ?? [];
+    const found = current.unsupported?.(parse(current, tr.newDoc.toString(), stores)) ?? [];
     return Decoration.set(
       found
         .filter((loss) => loss.to > loss.from)
@@ -188,6 +192,8 @@ interface Settings {
   linked?: boolean;
   /** Whether the host has the pictures the document shows. */
   assets?: boolean;
+  /** Whether the host keeps images the user pastes. */
+  stores?: boolean;
 }
 
 /** The host's own render choices, kept so a change of target can rebuild on them. */
@@ -225,7 +231,7 @@ const api = {
   /** The document in a target's form: the current target's, or the named one's. */
   export(name = ""): Exported {
     const tg = name ? target(name) : current;
-    return tg.export(parse(tg, view.state.doc.toString()));
+    return tg.export(parse(tg, view.state.doc.toString(), stores));
   },
 
   /**
@@ -243,7 +249,7 @@ const api = {
   tree: () => toDoc(parse(current, view.state.doc.toString())),
 
   /** What the current target cannot carry as written. */
-  unsupported: () => current.unsupported?.(parse(current, view.state.doc.toString())) ?? [],
+  unsupported: () => current.unsupported?.(parse(current, view.state.doc.toString(), stores)) ?? [],
 
   /** The selected text. With cut set, it is also removed. */
   selection(cut = false): string {
@@ -259,6 +265,14 @@ const api = {
     view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
   },
 
+  /** Inserts an image the host keeps under `name`, on a line of its own, and puts the cursor on the next line. */
+  pasteImage(name: string): void {
+    view.dispatch(imagePaste(view.state, name, current.name === "obsidian"), {
+      userEvent: "input.paste",
+      scrollIntoView: true,
+    });
+  },
+
   focus(on: boolean): void {
     if (titleFocus(on)) return; // the cursor was in the title, and goes back there
     if (on) view.focus();
@@ -267,6 +281,7 @@ const api = {
 
   configure(settings: Settings): void {
     const effects = [];
+    if (settings.stores !== undefined) stores = settings.stores;
     if (settings.target && settings.target !== current.name) {
       current = target(settings.target);
       effects.push(languageCompartment.reconfigure(language(current)));

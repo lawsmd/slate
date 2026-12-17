@@ -9,6 +9,7 @@ import { type EditorState, StateEffect } from "@codemirror/state";
 import { type EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { requestHost } from "./host";
+import { fileBeside } from "./syntax";
 
 /** A picture the text names. */
 export interface Picture {
@@ -35,14 +36,9 @@ export function pictureOf(state: EditorState, node: SyntaxNode): Picture | null 
   }
   if (node.name === "Image") {
     const url = node.getChild("URL");
-    const href = url ? text(url).replace(/^<|>$/g, "") : "";
     // Only a file beside the document: a URL with a scheme is not asked for.
-    if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//") || !pictureFile.test(href)) return null;
-    try {
-      return { name: decodeURIComponent(href) };
-    } catch {
-      return { name: href };
-    }
+    const name = url && fileBeside(text(url));
+    return name && pictureFile.test(name) ? { name } : null;
   }
   return null;
 }

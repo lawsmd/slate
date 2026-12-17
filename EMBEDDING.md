@@ -127,7 +127,8 @@ block's text, then everything), `shift+enter` (a new line inside a list item), `
 panel, must take it before the block does, as in the `switch` above.
 
 Paste is the terminal's: `ctrl+v` makes the terminal send the clipboard as a
-`tea.PasteMsg`, which the block inserts when the host passes it on.
+`tea.PasteMsg`, which the block inserts when the host passes it on. A terminal pastes text
+alone: for a clipboard that holds an image and no text, see "Pasted images" below.
 
 ## Popups over the block
 
@@ -174,7 +175,8 @@ Text colour and underline are dropped without a report. An emoji, a status lozen
 date and a smart link are kept as plain text or an ordinary link.
 
 `ed.Unsupported(ctx)` lists what the current text holds that the target cannot carry
-(for Jira: images, which are sent as links, and HTML, which is sent as text). The editor
+(for Jira: images, which are sent as links unless the host keeps them, and HTML, which is
+sent as text). The editor
 underlines those stretches with a wavy line.
 
 ## Mentions
@@ -220,6 +222,39 @@ picture, in pixels, and returns the picture's type and bytes. The editor keeps w
 is sent, so scale a large picture down to that width: `obsidian.Picture` does, and
 `obsidian.Pictures` keeps what it made. With an error the embed stays a link. The editor
 fetches no picture itself, and none from the web.
+
+## Pasted images
+
+With `Options.StoreImage` set, the user can paste an image from the clipboard. A terminal
+with nothing but an image to paste sends an empty `tea.PasteMsg` (Windows Terminal, GNOME
+Terminal and Herdr do), and the block takes that, `ctrl+v` where the terminal passes it on,
+and `alt+v` as the cue to read the system clipboard itself.
+
+```go
+StoreImage: func(ctx context.Context, mime string, data []byte) (string, error) {
+    return drafts.Keep(mime, data) // the name of the file, such as "image-1.png"
+},
+Assets: func(ctx context.Context, name string, maxWidth int) (string, []byte, error) {
+    return obsidian.Picture(drafts.Path(name), maxWidth)
+},
+```
+
+The editor writes `![](image-1.png)` on a line of its own, or `![[image-1.png]]` in the
+`obsidian` target, and draws the picture it gets from `Assets`. `slate.Failed` with the `Op`
+`PasteImage` says that the clipboard holds no image (`clipboard.ErrNoImage`) or that
+`StoreImage` returned an error. `ed.PasteImage()` does the same for a button of the host.
+
+The editor checks no path: a program that edits the document through the link can name any
+file in it, so `Assets` has to refuse a name outside the host's own folder.
+
+In the `jira` export an image with a relative path is then a `media` node whose `id` is the
+path. The host uploads the file to the issue and puts the ID of the file in Jira's media
+store in the node before it sends the document. Jira shows media as a block, so an image in
+a heading, a table or emphasis is still sent as a link.
+
+Package `clipboard` reads the image: from Windows itself, with `wl-paste` or `xclip` on
+Linux, and with `osascript` on macOS. The clipboard is the one of the machine the program
+runs on. The Linux and macOS readers have not been tried on those systems.
 
 ## The link
 

@@ -133,6 +133,17 @@ type Options struct {
 	// stays a link. Nil shows no pictures. The editor fetches no picture
 	// itself, and none from the web.
 	Assets func(ctx context.Context, name string, maxWidth int) (mime string, data []byte, err error)
+	// StoreImage keeps an image the user pastes and returns its name, which
+	// the editor writes into the document as a relative path: see
+	// PasteImage. mime is the image's type, such as "image/png". The host
+	// returns the same image from Assets under that name. Nil turns the
+	// pasting of images off.
+	//
+	// With StoreImage set, the "jira" target exports an image with a
+	// relative path as a media node whose id is the path. The host uploads
+	// the file and puts the ID Jira gave it in the node before it sends the
+	// document.
+	StoreImage func(ctx context.Context, mime string, data []byte) (name string, err error)
 
 	// Col and Row are the terminal cell of the block's top-left corner,
 	// counted from 1. Cols and Rows are its size in cells.
@@ -272,6 +283,9 @@ func (e *Editor) start(pg *page) error {
 	}
 	if e.opts.Assets != nil {
 		settings["assets"] = true
+	}
+	if e.opts.StoreImage != nil {
+		settings["stores"] = true
 	}
 	doc, head := e.doc, e.head
 	e.loading, e.revBase = true, e.rev

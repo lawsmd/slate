@@ -257,7 +257,7 @@ slate starts the browser with a proxy address that nothing listens on, and its p
 load nothing from the web. A picture reaches a page through the host: `Options.Assets`
 for a document, and `Message.Part` and `ViewerOptions.Remote` for a mail message.
 
-`Key`, `Mouse`, `Paste`, `Focus`, `SetRect`, `SetCellSize`, `SetTheme`, `SetRender`,
+`Key`, `Mouse`, `Paste`, `PasteImage`, `Focus`, `SetRect`, `SetCellSize`, `SetTheme`, `SetRender`,
 `SetTarget` and `SetMarkdown` return at once. slate sends them to the page in the order
 they were called. `Markdown`, `Export`, `Edit`, `Snapshot`, `Tree`, `Copy`, `Cut` and
 `Screenshot` wait for the page, after every call made before them, and take a context.
@@ -449,7 +449,7 @@ Markdown has no form for. `ed.ADF(ctx)` is `Export` for `jira`.
 
 A target also lists what it cannot carry as written. The editor underlines each such
 stretch with a wavy line, and `ed.Unsupported(ctx)` returns them with what the export
-makes of each. For `jira` these are images (sent as links) and HTML (sent as text).
+makes of each. For `jira` these are images (sent as links, unless the host keeps them: see "Pasted images" in `EMBEDDING.md`) and HTML (sent as text).
 
 ### Adding a target
 
@@ -567,6 +567,7 @@ attachments (`web/src/targets/jira-import.ts`).
 | `graphics/` | the image formats a block can draw in; Sixel is the one there is |
 | `sixel/` | colour quantiser and Sixel encoder |
 | `bubble/` | Bubble Tea v2 adapter: `Open`, the block, its painters, the hosts and terminals it knows, `Show` for several editors in one block, `OpenViewer` for a mail message, and `OpenPicture` for a still picture |
+| `clipboard/` | reads an image from the system clipboard, for `Editor.PasteImage` |
 | `examples/embed/` | a small host with a comment box in a panel |
 | `EMBEDDING.md` | how to put a block in another program |
 | `link/` | reading and editing open editors from another program |

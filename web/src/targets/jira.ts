@@ -3,7 +3,7 @@
 
 import { parser as baseParser, GFM } from "@lezer/markdown";
 import type { SyntaxNode, Tree } from "@lezer/common";
-import { calloutPanels, calloutPattern, DashRule, mentionScheme } from "../syntax";
+import { calloutPanels, calloutPattern, DashRule, fileBeside, mentionScheme } from "../syntax";
 import type { Loss, Source, Target } from "./index";
 import { fromADF, lostOnImport } from "./jira-import";
 
@@ -27,13 +27,28 @@ export interface ADFNode {
 const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 // Block types Jira accepts inside each container.
-const inListItem = new Set(["paragraph", "bulletList", "orderedList", "codeBlock", "taskList"]);
-const inQuote = new Set(["paragraph", "bulletList", "orderedList", "codeBlock"]);
-const inPanel = new Set(["paragraph", "heading", "bulletList", "orderedList", "codeBlock", "taskList", "rule"]);
+const inListItem = new Set(["paragraph", "bulletList", "orderedList", "codeBlock", "taskList", "mediaSingle"]);
+const inQuote = new Set(["paragraph", "bulletList", "orderedList", "codeBlock", "mediaSingle"]);
+const inPanel = new Set(["paragraph", "heading", "bulletList", "orderedList", "codeBlock", "taskList", "rule", "mediaSingle"]);
 
-/** Converts Markdown, or a document already parsed with this target's syntax. */
-export function toADF(doc: string, tree: Tree = mdParser.parse(doc)): ADFNode {
-  return new Converter(doc, tree).document();
+/**
+ * Converts Markdown, or a document already parsed with this target's syntax.
+ * With `stores` set, an image with a relative path is a file the host sends
+ * along: see `stored`.
+ */
+export function toADF(doc: string, tree: Tree = mdParser.parse(doc), stores = false): ADFNode {
+  return new Converter(doc, tree, stores).document();
+}
+
+/**
+ * The file an image names, when the export makes a media node of it. Jira
+ * shows media as a block, so the image has to stand in a paragraph itself:
+ * one in a heading, a table or emphasis is sent as a link.
+ */
+function stored(doc: string, n: SyntaxNode): string | null {
+  if (n.name !== "Image" || n.parent?.name !== "Paragraph") return null;
+  const url = n.getChild("URL");
+  return url && fileBeside(doc.slice(url.from, url.to));
 }
 
 /** Constructs Jira has no form for, and what the export makes of each. */
@@ -51,7 +66,7 @@ function unsupported(source: Source): Loss[] {
   source.tree.iterate({
     enter(n) {
       const reason = losses[n.name];
-      if (!reason) return;
+      if (!reason || (source.stores && stored(source.text, n.node) !== null)) return;
       out.push({ from: n.from, to: n.to, reason });
       return false;
     },
@@ -66,7 +81,7 @@ export const jira: Target = {
   unsupported,
   export: (source) => ({
     mime: "application/json",
-    body: JSON.stringify(toADF(source.text, source.tree)),
+    body: JSON.stringify(toADF(source.text, source.tree, source.stores)),
   }),
   import: (body) => fromADF(body),
   importLoss: lostOnImport,
@@ -78,6 +93,7 @@ class Converter {
   constructor(
     private readonly doc: string,
     private readonly tree: Tree,
+    private readonly stores: boolean,
   ) {}
 
   document(): ADFNode {
@@ -107,7 +123,7 @@ class Converter {
     }
     switch (n.name) {
       case "Paragraph":
-        return [paragraph(trim(this.inline(n)))];
+        return this.paragraphs(n, n.from, n.to);
       case "Blockquote":
         return [this.quote(n)];
       case "BulletList":
@@ -127,6 +143,32 @@ class Converter {
       default:
         return [this.plain(n)];
     }
+  }
+
+  /**
+   * A paragraph from one place in it to another, divided at each image the
+   * host sends along. The media node's id is the image's path, and the host
+   * puts the ID Jira gave the file in its place.
+   */
+  private paragraphs(n: SyntaxNode, from: number, to: number): ADFNode[] {
+    const out: ADFNode[] = [];
+    const add = (end: number) => {
+      const content = trim(this.inline(n, [], from, end));
+      if (content.length) out.push(paragraph(content));
+    };
+    for (let c = n.firstChild; c && this.stores; c = c.nextSibling) {
+      const id = c.from < from || c.to > to ? null : stored(this.doc, c);
+      if (id === null) continue;
+      add(c.from);
+      const attrs: Record<string, unknown> = { type: "file", id, collection: "" };
+      const marks = c.getChildren("LinkMark");
+      const alt = marks.length > 1 ? this.slice(marks[0].to, marks[1].from) : "";
+      if (alt) attrs.alt = alt;
+      out.push({ type: "mediaSingle", attrs: { layout: "center" }, content: [{ type: "media", attrs }] });
+      from = c.to;
+    }
+    add(to);
+    return out.length ? out : [paragraph([])];
   }
 
   /** A paragraph holding a node's source text, for blocks with no ADF form here. */
@@ -155,8 +197,8 @@ class Converter {
         const content: ADFNode[] = [];
         const title = m[2].trim();
         if (title) content.push(paragraph([{ type: "text", text: title, marks: [{ type: "strong" }] }]));
-        const rest = trim(this.inline(first, [], first.from + firstLine.length + 1, first.to));
-        if (rest.length) content.push(paragraph(rest));
+        const rest = Math.min(first.from + firstLine.length + 1, first.to);
+        content.push(...this.paragraphs(first, rest, first.to).filter((b) => b.content));
         for (let c = first.nextSibling; c; c = c.nextSibling) {
           if (c.name === "QuoteMark") continue;
           for (const b of this.block(c)) content.push(inPanel.has(b.type) ? b : this.plain(c));
